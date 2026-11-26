@@ -8,9 +8,9 @@
 
   <action id="org.wggui.helper.exec">
     <description>Manage WireGuard VPN profiles and firewall rules</description>
-    <description xml:lang="pl">Zarzadzanie profilami WireGuard VPN i regulami zapory</description>
+    <description xml:lang="pl">Zarządzanie profilami WireGuard VPN i regułami zapory</description>
     <message>Authentication is required to run the wg-gui privileged helper</message>
-    <message xml:lang="pl">Wymagane jest uwierzytelnienie administratora, aby uruchomic uprzywilejowany backend wg-gui</message>
+    <message xml:lang="pl">Wymagane jest uwierzytelnienie administratora, aby uruchomić uprzywilejowany backend wg-gui</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

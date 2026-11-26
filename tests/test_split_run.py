@@ -163,7 +163,7 @@ class TestSplitRun(unittest.TestCase):
         self.active_gids = [1000]  # jest w /etc/group, ale nie w biezacej sesji
         rc2 = self.mod.run_split_cli(["--allow-without-vpn", "--", "echo", "ok"], self.env)
         self.assertEqual(rc2, 1)
-        self.assertIn("Przeloguj sesje XFCE", self.stderr.getvalue())
+        self.assertIn("Przeloguj sesję XFCE", self.stderr.getvalue())
 
 
 if __name__ == "__main__":

@@ -18,14 +18,14 @@ from core.runner import HelperRunner, RunnerResult
 
 UX_WARNINGS_TEXT = (
     "Ograniczenia natywnego Split Tunnelingu (GID wg-split):\n"
-    "1. Przegladarki jednoinstancyjne (Firefox/Chromium): jesli okno dziala juz poza wg-split, "
-    "kolejne uruchomienie przejmuje istniejacy proces. Uzyj osobnego profilu przegladarki.\n"
-    "2. D-Bus / XDG Desktop Portal: aplikacje otwierane przez portal lub uslugi systemd --user "
-    "nie dziedzicza grupy wg-split.\n"
-    "3. Flatpak / Snap: kontenery sandboxowe moga ignorowac GID sesji gospodarza.\n"
-    "4. Nowo tworzone pliki przez aplikacje w wg-split otrzymuja grupe wg-split (umask).\n"
-    "5. Pakiety jadra bez gniazda (RST/ICMP) nie posiadaja skgid i nie podlegaja regule route_out.\n"
-    "6. Roaming sieci (Wi-Fi <-> Ethernet): po zmianie interfejsu WAN kliknij 'Odswiez reguly (reapply)'."
+    "1. Przeglądarki jednoinstancyjne (Firefox/Chromium): jeśli okno działa już poza wg-split, "
+    "kolejne uruchomienie przejmuje istniejący proces. Użyj osobnego profilu przeglądarki.\n"
+    "2. D-Bus / XDG Desktop Portal: aplikacje otwierane przez portal lub usługi systemd --user "
+    "nie dziedziczą grupy wg-split.\n"
+    "3. Flatpak / Snap: kontenery sandboxowe mogą ignorować GID sesji gospodarza.\n"
+    "4. Nowo tworzone pliki przez aplikacje w wg-split otrzymują grupę wg-split (umask).\n"
+    "5. Pakiety jądra bez gniazda (RST/ICMP) nie posiadają skgid i nie podlegają regule route_out.\n"
+    "6. Roaming sieci (Wi-Fi <-> Ethernet): po zmianie interfejsu WAN kliknij 'Odśwież reguły (reapply)'."
 )
 
 
@@ -76,7 +76,7 @@ class SplitTunnelView(Gtk.ScrolledWindow):
         mode_title.get_style_context().add_class("section-title")
         mode_card.pack_start(mode_title, False, False, 0)
 
-        self.rb_off = Gtk.RadioButton.new_with_label_from_widget(None, "Wylaczony (off) - caly ruch przez tunel")
+        self.rb_off = Gtk.RadioButton.new_with_label_from_widget(None, "Wyłączony (off) - cały ruch przez tunel")
         self.rb_exclude = Gtk.RadioButton.new_with_label_from_widget(
             self.rb_off, "Wyklucz aplikacje (exclude) - wg-split idzie po WAN"
         )
@@ -130,7 +130,7 @@ class SplitTunnelView(Gtk.ScrolledWindow):
         # Generator skrotow .desktop
         desk_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         desk_card.get_style_context().add_class("panel-card")
-        desk_title = Gtk.Label(label="Generator skrotow .desktop (~/.local/share/applications/)")
+        desk_title = Gtk.Label(label="Generator skrótów .desktop (~/.local/share/applications/)")
         desk_title.set_xalign(0.0)
         desk_title.get_style_context().add_class("section-title")
         desk_card.pack_start(desk_title, False, False, 0)
@@ -148,14 +148,14 @@ class SplitTunnelView(Gtk.ScrolledWindow):
         self.entry_desk_cmd.set_hexpand(True)
         grid.attach(self.entry_desk_cmd, 1, 1, 1, 1)
 
-        self.chk_browser_prof = Gtk.CheckButton(label="Osobny profil przegladarki (nazwa):")
+        self.chk_browser_prof = Gtk.CheckButton(label="Osobny profil przeglądarki (nazwa):")
         grid.attach(self.chk_browser_prof, 0, 2, 1, 1)
         self.entry_browser_prof = Gtk.Entry()
         self.entry_browser_prof.set_text("wg-split")
         grid.attach(self.entry_browser_prof, 1, 2, 1, 1)
         desk_card.pack_start(grid, False, False, 0)
 
-        self.btn_create_desktop = Gtk.Button(label="Utworz skrot .desktop")
+        self.btn_create_desktop = Gtk.Button(label="Utwórz skrót .desktop")
         self.btn_create_desktop.get_style_context().add_class("btn-primary")
         self.btn_create_desktop.connect("clicked", self._on_create_desktop)
         desk_card.pack_start(self.btn_create_desktop, False, False, 4)
@@ -249,17 +249,17 @@ class SplitTunnelView(Gtk.ScrolledWindow):
         elif res.cancelled:
             self.on_notify("Anulowano uwierzytelnienie Polkit.")
         else:
-            self.on_notify(f"Blad zapisu Split ({res.error_code}): {res.message}")
+            self.on_notify(f"Błąd zapisu Split ({res.error_code}): {res.message}")
 
     def _on_launch_app(self, _btn: Gtk.Button) -> None:
         raw_cmd = self.entry_launch_cmd.get_text().strip()
         if not raw_cmd:
-            self.on_notify("Podaj komende aplikacji do uruchomienia w wg-split.")
+            self.on_notify("Podaj komendę aplikacji do uruchomienia w wg-split.")
             return
         try:
             cmd_args = shlex.split(raw_cmd)
         except ValueError as exc:
-            self.on_notify(f"Blad skladni komendy: {exc}")
+            self.on_notify(f"Błąd składni komendy: {exc}")
             return
         if not cmd_args:
             return
@@ -271,22 +271,22 @@ class SplitTunnelView(Gtk.ScrolledWindow):
             subprocess.Popen([split_run, flag, "--", *cmd_args], start_new_session=True)
             self.on_notify(f"Uruchomiono przez wg-split-run ({flag}): {cmd_args[0]}")
         except OSError as exc:
-            self.on_notify(f"Blad uruchomienia wg-split-run: {exc}")
+            self.on_notify(f"Błąd uruchomienia wg-split-run: {exc}")
 
     def _on_create_desktop(self, _btn: Gtk.Button) -> None:
         name = self.entry_desk_name.get_text().strip()
         raw_cmd = self.entry_desk_cmd.get_text().strip()
         if not name or not raw_cmd:
-            self.on_notify("Podaj nazwe skrotu oraz komende aplikacji.")
+            self.on_notify("Podaj nazwę skrótu oraz komendę aplikacji.")
             return
         mode = self._current_split_mode()
         if mode == "off":
-            self.on_notify("Wybierz tryb 'exclude' lub 'only_in_tunnel', aby wygenerowac skrot .desktop.")
+            self.on_notify("Wybierz tryb 'exclude' lub 'only_in_tunnel', aby wygenerować skrót .desktop.")
             return
         try:
             cmd_args = shlex.split(raw_cmd)
         except ValueError as exc:
-            self.on_notify(f"Blad skladni komendy: {exc}")
+            self.on_notify(f"Błąd składni komendy: {exc}")
             return
 
         bprof = self.entry_browser_prof.get_text().strip() if self.chk_browser_prof.get_active() else None
@@ -298,7 +298,7 @@ class SplitTunnelView(Gtk.ScrolledWindow):
             split_run_path=split_run,
             browser_profile=bprof or None,
         )
-        self.on_notify(f"Utworzono skrot: {path.name}")
+        self.on_notify(f"Utworzono skrót: {path.name}")
         self._refresh_desktop_list()
 
     def _refresh_desktop_list(self) -> None:
@@ -306,7 +306,7 @@ class SplitTunnelView(Gtk.ScrolledWindow):
             self.desktops_box.remove(child)
         entries = desktop_gen.list_split_desktop_entries()
         if not entries:
-            lbl = Gtk.Label(label="Brak zapisanych skrotow wg-split-*.desktop.")
+            lbl = Gtk.Label(label="Brak zapisanych skrótów wg-split-*.desktop.")
             lbl.set_xalign(0.0)
             lbl.get_style_context().add_class("dim-label")
             self.desktops_box.pack_start(lbl, False, False, 0)
@@ -316,7 +316,7 @@ class SplitTunnelView(Gtk.ScrolledWindow):
                 lbl = Gtk.Label(label=f"{item['name']} [{item['split_mode']}]")
                 lbl.set_xalign(0.0)
                 row.pack_start(lbl, True, True, 0)
-                del_btn = Gtk.Button(label="Usun")
+                del_btn = Gtk.Button(label="Usuń")
                 del_btn.get_style_context().add_class("btn-subtle")
                 del_btn.connect("clicked", lambda _b, s=item["slug"]: self._on_remove_desktop(s))
                 row.pack_end(del_btn, False, False, 0)
@@ -325,5 +325,5 @@ class SplitTunnelView(Gtk.ScrolledWindow):
 
     def _on_remove_desktop(self, slug: str) -> None:
         if desktop_gen.remove_desktop_entry(slug):
-            self.on_notify(f"Usunieto skrot wg-split-{slug}.desktop")
+            self.on_notify(f"Usunięto skrót wg-split-{slug}.desktop")
         self._refresh_desktop_list()

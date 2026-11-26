@@ -69,7 +69,7 @@ def compute_action_state(
     if not selected_profile:
         return {
             "action": None,
-            "button_label": "Wlacz VPN",
+            "button_label": "Włącz VPN",
             "can_execute": False,
             "can_modify": can_modify,
         }
@@ -77,7 +77,7 @@ def compute_action_state(
     if active_profile is None:
         return {
             "action": "up",
-            "button_label": "Wlacz VPN",
+            "button_label": "Włącz VPN",
             "can_execute": can_modify,
             "can_modify": can_modify,
         }
@@ -85,14 +85,14 @@ def compute_action_state(
     if active_profile == selected_profile:
         return {
             "action": "down",
-            "button_label": "Wylacz VPN",
+            "button_label": "Wyłącz VPN",
             "can_execute": can_modify,
             "can_modify": can_modify,
         }
 
     return {
         "action": "switch",
-        "button_label": "Przelacz profil",
+        "button_label": "Przełącz profil",
         "can_execute": can_modify,
         "can_modify": can_modify,
     }

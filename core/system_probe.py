@@ -35,7 +35,7 @@ TOOL_SPECS = (
     ("wg", "wireguard-tools", "Interfejs CLI WireGuard"),
     ("wg-quick", "wireguard-tools", "Skrypt podnoszenia i zamykania tuneli WireGuard"),
     ("nft", "nftables", "Zapora sieciowa (Kill Switch, blokada IPv6, Split DNS)"),
-    ("resolvconf", "openresolv", "Zarzadzanie DNS przez wg-quick"),
+    ("resolvconf", "openresolv", "Zarządzanie DNS przez wg-quick"),
     ("pkexec", "pkexec", "Okienko uwierzytelniania administratora Polkit"),
     ("sg", "login", "Uruchamianie aplikacji w grupie wg-split"),
 )
@@ -201,7 +201,7 @@ def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
             "status": "missing",
             "api_version": None,
             "expected_version": HELPER_API_VERSION,
-            "message": f"Nie mozna uruchomic helpera {e.helper_path}: {res.stderr.strip()}",
+            "message": f"Nie można uruchomić helpera {e.helper_path}: {res.stderr.strip()}",
         }
     try:
         payload = json.loads(res.stdout)
@@ -218,7 +218,7 @@ def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
             "status": "error",
             "api_version": None,
             "expected_version": HELPER_API_VERSION,
-            "message": str(payload.get("message", "Nieznany blad helpera")),
+            "message": str(payload.get("message", "Nieznany błąd helpera")),
         }
 
     api_ver = payload.get("data", {}).get("api_version")

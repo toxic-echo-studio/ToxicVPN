@@ -22,8 +22,8 @@ def _load_gtk3() -> tuple[object, object, object, object]:
         return Gtk, Gdk, Gio, GLib
     except (ImportError, ValueError) as exc:
         sys.stderr.write(
-            "BLAD: Brak wymaganych bibliotek GTK3 (PyGObject).\n"
-            f"Szczegoly: {exc}\n"
+            "BŁĄD: Brak wymaganych bibliotek GTK3 (PyGObject).\n"
+            f"Szczegóły: {exc}\n"
             "Zainstaluj je w systemie poleceniem:\n"
             "  sudo apt update && sudo apt install -y python3-gi gir1.2-gtk-3.0\n"
         )

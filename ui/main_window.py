@@ -56,7 +56,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.helper_banner_lbl.set_xalign(0.0)
         self.helper_banner_lbl.set_line_wrap(True)
         helper_banner.pack_start(self.helper_banner_lbl, True, True, 0)
-        btn_open_diag = Gtk.Button(label="Otworz Diagnostyke i Bootstrap")
+        btn_open_diag = Gtk.Button(label="Otwórz Diagnostykę i Bootstrap")
         btn_open_diag.get_style_context().add_class("btn-subtle")
         btn_open_diag.connect("clicked", lambda _b: self.notebook.set_current_page(3))
         helper_banner.pack_end(btn_open_diag, False, False, 0)
@@ -73,7 +73,7 @@ class MainWindow(Gtk.ApplicationWindow):
         alarm_lbl.set_xalign(0.0)
         alarm_lbl.set_line_wrap(True)
         alarm_box.pack_start(alarm_lbl, True, True, 0)
-        self.btn_alarm_reapply = Gtk.Button(label="Przywroc reguly (reapply)")
+        self.btn_alarm_reapply = Gtk.Button(label="Przywróć reguły (reapply)")
         self.btn_alarm_reapply.get_style_context().add_class("btn-subtle")
         self.btn_alarm_reapply.connect("clicked", lambda _b: self._on_reapply_clicked())
         alarm_box.pack_end(self.btn_alarm_reapply, False, False, 0)
@@ -96,24 +96,24 @@ class MainWindow(Gtk.ApplicationWindow):
         self.kind_badge.get_style_context().add_class("flag-badge-off")
         row1.pack_start(self.kind_badge, False, False, 0)
 
-        self.status_pill = Gtk.Label(label="ROZLACZONO")
+        self.status_pill = Gtk.Label(label="ROZŁĄCZONO")
         self.status_pill.get_style_context().add_class("pill-disconnected")
         row1.pack_start(self.status_pill, False, False, 6)
 
         self.spinner = Gtk.Spinner()
         row1.pack_start(self.spinner, False, False, 0)
 
-        self.btn_check_root = Gtk.Button(label="Sprawdz status (root)")
+        self.btn_check_root = Gtk.Button(label="Sprawdź status (root)")
         self.btn_check_root.get_style_context().add_class("btn-subtle")
         self.btn_check_root.connect("clicked", lambda _b: self._on_check_status_root())
         row1.pack_end(self.btn_check_root, False, False, 0)
 
-        self.btn_reapply = Gtk.Button(label="Odswiez reguly (reapply)")
+        self.btn_reapply = Gtk.Button(label="Odśwież reguły (reapply)")
         self.btn_reapply.get_style_context().add_class("btn-subtle")
         self.btn_reapply.connect("clicked", lambda _b: self._on_reapply_clicked())
         row1.pack_end(self.btn_reapply, False, False, 0)
 
-        self.btn_main_action = Gtk.Button(label="Wlacz VPN")
+        self.btn_main_action = Gtk.Button(label="Włącz VPN")
         self.btn_main_action.get_style_context().add_class("btn-primary")
         self.btn_main_action.connect("clicked", lambda _b: self._on_main_action())
         row1.pack_end(self.btn_main_action, False, False, 0)
@@ -130,8 +130,8 @@ class MainWindow(Gtk.ApplicationWindow):
         card.pack_start(row2, False, False, 0)
 
         # Expander ze szczegolami (ZERO PrivateKey)
-        self.details_expander = Gtk.Expander(label="Szczegoly polaczenia")
-        self.details_lbl = Gtk.Label(label="Brak aktywnych danych z wg show dump (kliknij 'Sprawdz status (root)').")
+        self.details_expander = Gtk.Expander(label="Szczegóły połączenia")
+        self.details_lbl = Gtk.Label(label="Brak aktywnych danych z wg show dump (kliknij 'Sprawdź status (root)').")
         self.details_lbl.set_xalign(0.0)
         self.details_lbl.set_line_wrap(True)
         self.details_lbl.get_style_context().add_class("dim-label")
@@ -209,7 +209,7 @@ class MainWindow(Gtk.ApplicationWindow):
         res = system_probe.check_helper_version()
         self._helper_status = str(res["status"])
         if self._helper_status != "ok":
-            self.helper_banner_lbl.set_text(f"Uwaga: {res['message']} Przejdz do Diagnostyki, aby wykonac Bootstrap.")
+            self.helper_banner_lbl.set_text(f"Uwaga: {res['message']} Przejdź do Diagnostyki, aby wykonać Bootstrap.")
             self.helper_revealer.set_reveal_child(True)
         else:
             self.helper_revealer.set_reveal_child(False)
@@ -253,8 +253,10 @@ class MainWindow(Gtk.ApplicationWindow):
         if meta:
             kind = str(meta.get("profile_kind", "custom"))
             self.kind_badge.set_text("full-tunnel" if kind == "full_tunnel" else "niestandardowy")
+            self.kind_badge.set_visible(True)
         else:
-            self.kind_badge.set_text("-")
+            self.kind_badge.set_text("")
+            self.kind_badge.set_visible(False)
 
         self.settings_view.set_profile(
             prof,
@@ -297,11 +299,11 @@ class MainWindow(Gtk.ApplicationWindow):
                 f"Interfejs: {cur['name']} | RX: {format_bytes(rx)} ({format_rate(rx_rate)}) | "
                 f"TX: {format_bytes(tx)} ({format_rate(tx_rate)})"
             )
-            self._set_status_pill("POLACZONO", "pill-connected")
+            self._set_status_pill("POŁĄCZONO", "pill-connected")
         else:
             self._active_profile = None
             self.telemetry_lbl.set_text("RX: 0 B (0 B/s) | TX: 0 B (0 B/s)")
-            self._set_status_pill("ROZLACZONO", "pill-disconnected")
+            self._set_status_pill("ROZŁĄCZONO", "pill-disconnected")
 
         self._refresh_action_buttons()
 
@@ -349,7 +351,7 @@ class MainWindow(Gtk.ApplicationWindow):
         if not res.ok:
             if interactive:
                 self._set_notice(
-                    "Anulowano uwierzytelnienie Polkit." if res.cancelled else f"Blad statusu: {res.message}"
+                    "Anulowano uwierzytelnienie Polkit." if res.cancelled else f"Błąd statusu: {res.message}"
                 )
             return
 
@@ -357,7 +359,7 @@ class MainWindow(Gtk.ApplicationWindow):
         loss = bool(data.get("nft_rule_loss_detected", False))
         self.alarm_revealer.set_reveal_child(loss)
         if loss:
-            self._set_status_pill("UTRATA REGUL", "pill-danger")
+            self._set_status_pill("UTRATA REGUŁ", "pill-danger")
         self._update_flag_badges(data.get("nft_meta"))
 
         detail = data.get("profile_detail") or {}
@@ -375,7 +377,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.details_lbl.set_text("Tunel nieaktywny.")
 
     def _on_check_status_root(self) -> None:
-        self._set_notice("Sprawdzanie pelnego statusu z uprawnieniami administratora...")
+        self._set_notice("Sprawdzanie pełnego statusu z uprawnieniami administratora...")
         self._poll_status_async(allow_pkexec=True)
 
     def _on_main_action(self) -> None:
@@ -400,7 +402,7 @@ class MainWindow(Gtk.ApplicationWindow):
         if not prof:
             return
         self._set_busy(True)
-        self._set_notice(f"Odswiezanie regul nftables i routingu dla '{prof}'...")
+        self._set_notice(f"Odświeżanie reguł nftables i routingu dla '{prof}'...")
         self.runner.run_helper_async(
             "reapply",
             [prof],
@@ -413,10 +415,10 @@ class MainWindow(Gtk.ApplicationWindow):
     def _on_action_done(self, res: RunnerResult) -> None:
         self._set_busy(False)
         if res.ok:
-            self._set_notice(f"Polecenie '{res.command}' zakonczone pomyslnie.")
+            self._set_notice(f"Polecenie '{res.command}' zakończone pomyślnie.")
         elif res.cancelled:
             self._set_notice("Anulowano uwierzytelnienie Polkit.")
         else:
-            self._set_notice(f"Blad '{res.command}' ({res.error_code}): {res.message}")
+            self._set_notice(f"Błąd '{res.command}' ({res.error_code}): {res.message}")
         self._refresh_nonroot_telemetry()
         self._poll_status_async(allow_pkexec=False)

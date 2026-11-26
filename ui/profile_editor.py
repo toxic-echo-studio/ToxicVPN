@@ -184,7 +184,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         self.btn_backups.get_style_context().add_class("btn-subtle")
         self.btn_backups.connect("clicked", self._on_backups_clicked)
 
-        self.btn_delete = Gtk.Button(label="Usun profil")
+        self.btn_delete = Gtk.Button(label="Usuń profil")
         self.btn_delete.get_style_context().add_class("btn-danger")
         self.btn_delete.connect("clicked", self._on_delete_clicked)
 
@@ -205,7 +205,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         sec_card.get_style_context().add_class("panel-card")
 
         self.chk_autostart = Gtk.CheckButton(
-            label="Autostart przy starcie systemu (maks. 1 profil - wlaczenie wylacza pozostale)"
+            label="Autostart przy starcie systemu (maks. 1 profil - włączenie wyłącza pozostałe)"
         )
         self.chk_autostart.connect("toggled", self._on_autostart_toggled)
         sec_card.pack_start(self.chk_autostart, False, False, 0)
@@ -220,7 +220,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         sec_card.pack_start(self.chk_block_ipv6, False, False, 0)
 
         self.chk_block_ipv6_global = Gtk.CheckButton(
-            label="Globalna blokada IPv6 (w trybie only_in_tunnel blokuje IPv6 rowniez poza wg-split)"
+            label="Globalna blokada IPv6 (w trybie only_in_tunnel blokuje IPv6 również poza wg-split)"
         )
         sec_card.pack_start(self.chk_block_ipv6_global, False, False, 0)
         root.pack_start(sec_card, False, False, 0)
@@ -233,19 +233,19 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         grid.attach(Gtk.Label(label="Tryb DNS:", xalign=0.0), 0, 0, 1, 1)
         self.combo_dns = Gtk.ComboBoxText()
         self.combo_dns.append("tunnel", "Tunel (DNS z profilu / Proton)")
-        self.combo_dns.append("custom", "Wlasny IPv4")
+        self.combo_dns.append("custom", "Własny IPv4")
         self.combo_dns.append("system", "Systemowy (bez DNS tunelu)")
         self.combo_dns.connect("changed", self._on_dns_mode_changed)
         grid.attach(self.combo_dns, 1, 0, 1, 1)
 
-        grid.attach(Gtk.Label(label="Wlasny DNS IPv4:", xalign=0.0), 0, 1, 1, 1)
+        grid.attach(Gtk.Label(label="Własny DNS IPv4:", xalign=0.0), 0, 1, 1, 1)
         self.entry_custom_dns = Gtk.Entry()
         self.entry_custom_dns.set_placeholder_text("np. 9.9.9.9")
         grid.attach(self.entry_custom_dns, 1, 1, 1, 1)
 
         grid.attach(Gtk.Label(label="MTU (1280..1500):", xalign=0.0), 0, 2, 1, 1)
         self.entry_mtu = Gtk.Entry()
-        self.entry_mtu.set_placeholder_text("opcjonalnie (puste = domyslne)")
+        self.entry_mtu.set_placeholder_text("opcjonalnie (puste = domyślne)")
         grid.attach(self.entry_mtu, 1, 2, 1, 1)
 
         grid.attach(Gtk.Label(label="PersistentKeepalive (s):", xalign=0.0), 0, 3, 1, 1)
@@ -256,7 +256,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         net_card.pack_start(grid, False, False, 0)
 
         rp_note = Gtk.Label(
-            label="Info: Podczas aktywnej sesji helper tymczasowo ustawia rp_filter=2 (loose) wylacznie na interfejsie tunelu i WAN."
+            label="Info: Podczas aktywnej sesji helper tymczasowo ustawia rp_filter=2 (loose) wyłącznie na interfejsie tunelu i WAN."
         )
         rp_note.set_xalign(0.0)
         rp_note.set_line_wrap(True)
@@ -270,6 +270,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         root.pack_start(net_card, False, False, 0)
 
         self._autostart_guard = False
+        self._can_modify = True
 
     def set_profile(
         self,
@@ -282,14 +283,22 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         self._profile_name = profile
         self._meta = meta
         self._existing_profiles = set(existing_profiles)
+        self._can_modify = can_modify
 
         has_prof = bool(profile and meta)
+        form_active = has_prof and can_modify
         self.btn_import.set_sensitive(can_modify)
         self.btn_adopt.set_sensitive(can_modify)
-        self.btn_backups.set_sensitive(has_prof and can_modify)
-        self.btn_delete.set_sensitive(has_prof and can_modify)
-        self.btn_save.set_sensitive(has_prof and can_modify)
-        self.chk_autostart.set_sensitive(has_prof and can_modify)
+        self.btn_backups.set_sensitive(form_active)
+        self.btn_delete.set_sensitive(form_active)
+        self.btn_save.set_sensitive(form_active)
+        self.chk_autostart.set_sensitive(form_active)
+        self.chk_kill_switch.set_sensitive(form_active)
+        self.chk_block_lan.set_sensitive(form_active)
+        self.chk_block_ipv6.set_sensitive(form_active)
+        self.combo_dns.set_sensitive(form_active)
+        self.entry_mtu.set_sensitive(form_active)
+        self.entry_keepalive.set_sensitive(form_active)
 
         self.custom_warn.set_visible(bool(meta and meta.get("profile_kind") == "custom"))
 
@@ -297,7 +306,9 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         self.chk_autostart.set_active(autostart_enabled)
         self._autostart_guard = False
 
-        if not meta:
+        if not has_prof or not meta:
+            self.chk_block_ipv6_global.set_sensitive(False)
+            self.entry_custom_dns.set_sensitive(False)
             return
 
         split_mode = str(meta.get("split_mode", "off"))
@@ -306,18 +317,21 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         self.chk_block_lan.set_active(bool(meta.get("block_lan", False)))
         self.chk_block_ipv6.set_active(bool(meta.get("block_ipv6", True)))
         self.chk_block_ipv6_global.set_active(bool(meta.get("block_ipv6_global", False)))
-        self.chk_block_ipv6_global.set_sensitive(can_modify and split_mode == "only_in_tunnel")
+        self.chk_block_ipv6_global.set_sensitive(form_active and split_mode == "only_in_tunnel")
 
         self.combo_dns.set_active_id(str(meta.get("dns_mode", "tunnel")))
         self.entry_custom_dns.set_text(str(meta.get("custom_dns") or ""))
-        self.entry_custom_dns.set_sensitive(can_modify and self.combo_dns.get_active_id() == "custom")
+        self.entry_custom_dns.set_sensitive(form_active and self.combo_dns.get_active_id() == "custom")
         self.entry_mtu.set_text("" if meta.get("mtu") is None else str(meta["mtu"]))
         self.entry_keepalive.set_text(
             "" if meta.get("persistent_keepalive") is None else str(meta["persistent_keepalive"])
         )
 
     def _on_dns_mode_changed(self, _combo: Gtk.ComboBoxText) -> None:
-        self.entry_custom_dns.set_sensitive(self.combo_dns.get_active_id() == "custom")
+        has_prof = bool(self._profile_name and self._meta)
+        self.entry_custom_dns.set_sensitive(
+            has_prof and self._can_modify and self.combo_dns.get_active_id() == "custom"
+        )
 
     def _on_autostart_toggled(self, chk: Gtk.CheckButton) -> None:
         if self._autostart_guard or not self._profile_name:
@@ -342,7 +356,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
             self.on_notify("Anulowano uwierzytelnienie Polkit.")
             self.on_profiles_changed(self._profile_name)
         else:
-            self.on_notify(f"Blad autostartu ({res.error_code}): {res.message}")
+            self.on_notify(f"Błąd autostartu ({res.error_code}): {res.message}")
             self.on_profiles_changed(self._profile_name)
 
     def _on_save_clicked(self, _btn: Gtk.Button) -> None:
@@ -357,7 +371,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
             mtu_val = int(mtu_raw) if mtu_raw else None
             ka_val = int(ka_raw) if ka_raw else None
         except ValueError:
-            self.on_notify("MTU i PersistentKeepalive musza byc liczbami calkowitymi.")
+            self.on_notify("MTU i PersistentKeepalive muszą być liczbami całkowitymi.")
             return
 
         settings = {
@@ -592,7 +606,7 @@ class RawConfEditorView(Gtk.Box):
         self.pack_start(top, False, False, 0)
 
         self.validation_lbl = Gtk.Label(
-            label="Wklej lub wczytaj plik .conf, aby zmodyfikowac sekcje uzytkownika wybranego profilu."
+            label="Wklej lub wczytaj plik .conf, aby zmodyfikować sekcję użytkownika wybranego profilu."
         )
         self.validation_lbl.set_xalign(0.0)
         self.validation_lbl.set_line_wrap(True)
@@ -645,7 +659,7 @@ class RawConfEditorView(Gtk.Box):
             False,
         )
         if not text.strip():
-            self.validation_lbl.set_text("Bufor pusty (wybierz plik lub wpisz konfiguracje WireGuard).")
+            self.validation_lbl.set_text("Bufor pusty (wybierz plik lub wpisz konfigurację WireGuard).")
             self.btn_save_raw.set_sensitive(False)
             return
 
@@ -656,7 +670,7 @@ class RawConfEditorView(Gtk.Box):
             )
             self.btn_save_raw.set_sensitive(bool(self._profile_name and self._can_modify))
         else:
-            self.validation_lbl.set_text("BLAD: " + " | ".join(res.errors))
+            self.validation_lbl.set_text("BŁĄD: " + " | ".join(res.errors))
             self.btn_save_raw.set_sensitive(False)
 
     def _on_load_file(self, _btn: Gtk.Button) -> None:
@@ -707,4 +721,4 @@ class RawConfEditorView(Gtk.Box):
         elif res.cancelled:
             self.on_notify("Anulowano uwierzytelnienie Polkit.")
         else:
-            self.on_notify(f"Blad zapisu Raw ({res.error_code}): {res.message}")
+            self.on_notify(f"Błąd zapisu Raw ({res.error_code}): {res.message}")

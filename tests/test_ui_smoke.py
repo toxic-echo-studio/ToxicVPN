@@ -46,19 +46,19 @@ class TestUiHelpers(unittest.TestCase):
         # Rozlaczony
         s_up = helpers.compute_action_state("ok", "p1", None, False)
         self.assertEqual(s_up["action"], "up")
-        self.assertEqual(s_up["button_label"], "Wlacz VPN")
+        self.assertEqual(s_up["button_label"], "Włącz VPN")
         self.assertTrue(s_up["can_execute"])
 
         # Ten sam aktywny -> Wylacz
         s_down = helpers.compute_action_state("ok", "p1", "p1", False)
         self.assertEqual(s_down["action"], "down")
-        self.assertEqual(s_down["button_label"], "Wylacz VPN")
+        self.assertEqual(s_down["button_label"], "Wyłącz VPN")
         self.assertTrue(s_down["can_execute"])
 
         # Inny aktywny -> Przelacz
         s_sw = helpers.compute_action_state("ok", "p2", "p1", False)
         self.assertEqual(s_sw["action"], "switch")
-        self.assertEqual(s_sw["button_label"], "Przelacz profil")
+        self.assertEqual(s_sw["button_label"], "Przełącz profil")
         self.assertTrue(s_sw["can_execute"])
 
         # Zajety

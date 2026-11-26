@@ -46,7 +46,7 @@ class DiagnosticsView(Gtk.ScrolledWindow):
 
         # Gorny pasek odswiezania i trybu wygodnego
         top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.btn_refresh = Gtk.Button(label="Odswiez diagnostyke")
+        self.btn_refresh = Gtk.Button(label="Odśwież diagnostykę")
         self.btn_refresh.get_style_context().add_class("btn-subtle")
         self.btn_refresh.connect("clicked", lambda _b: self.refresh_async())
         top_box.pack_start(self.btn_refresh, False, False, 0)
@@ -55,14 +55,14 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         self.convenient_label.set_xalign(0.0)
         top_box.pack_start(self.convenient_label, True, True, 8)
 
-        self.btn_convenient = Gtk.Button(label="Wlacz tryb wygodny")
+        self.btn_convenient = Gtk.Button(label="Włącz tryb wygodny")
         self.btn_convenient.get_style_context().add_class("btn-subtle")
         self.btn_convenient.connect("clicked", self._on_toggle_convenient)
         top_box.pack_end(self.btn_convenient, False, False, 0)
         root.pack_start(top_box, False, False, 0)
 
         # Lista wynikow kontroli
-        checks_title = Gtk.Label(label="Kontrole srodowiska i bezpieczenstwa")
+        checks_title = Gtk.Label(label="Kontrole środowiska i bezpieczeństwa")
         checks_title.set_xalign(0.0)
         checks_title.get_style_context().add_class("section-title")
         root.pack_start(checks_title, False, False, 0)
@@ -97,7 +97,7 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         pill.set_size_request(95, -1)
         if status_tag == "OK":
             pill.get_style_context().add_class("pill-connected")
-        elif status_tag == "OSTRZEZENIE":
+        elif status_tag == "OSTRZEŻENIE":
             pill.get_style_context().add_class("pill-warn")
         else:
             pill.get_style_context().add_class("pill-danger")
@@ -165,25 +165,25 @@ class DiagnosticsView(Gtk.ScrolledWindow):
 
         agents = report["polkit_agents"]
         self._add_check_row(
-            "OK" if agents else "OSTRZEZENIE",
+            "OK" if agents else "OSTRZEŻENIE",
             "Agent Polkit w sesji",
-            ", ".join(agents) if agents else "Nie wykryto dzialajacego agenta Polkit (okienko hasla moze nie wyskoczyc)",
+            ", ".join(agents) if agents else "Nie wykryto działającego agenta Polkit (okienko hasła może nie wyskoczyć)",
         )
 
         for tool in report["tools"]:
             self._add_check_row(
                 "OK" if tool["present"] else "BRAK",
-                f"Narzedzie {tool['name']}",
+                f"Narzędzie {tool['name']}",
                 f"{tool['role']} (pakiet: {tool['package']})",
             )
 
         self._add_check_row(
-            "OSTRZEZENIE" if report["primary_group_warning"] else "OK",
-            f"Grupa glowna ({report['primary_group']})",
+            "OSTRZEŻENIE" if report["primary_group_warning"] else "OK",
+            f"Grupa główna ({report['primary_group']})",
             (
-                "Wspoldzielona grupa 'users' - inni lokalni uzytkownicy moga czytac /var/lib/wg-gui/"
+                "Współdzielona grupa 'users' - inni lokalni użytkownicy mogą czytać /var/lib/wg-gui/"
                 if report["primary_group_warning"]
-                else f"Izolowana grupa podstawowa uzytkownika '{report['username']}'"
+                else f"Izolowana grupa podstawowa użytkownika '{report['username']}'"
             ),
         )
 
@@ -192,20 +192,20 @@ class DiagnosticsView(Gtk.ScrolledWindow):
             self._add_check_row("BRAK", "Grupa wg-split", "Grupa nie istnieje w systemie")
         elif wgs["relogin_needed"]:
             self._add_check_row(
-                "OSTRZEZENIE",
+                "OSTRZEŻENIE",
                 "Grupa wg-split",
-                "Uzytkownik dodany w /etc/group, ale wymagane przelogowanie sesji XFCE",
+                "Użytkownik dodany w /etc/group, ale wymagane przelogowanie sesji XFCE",
             )
         elif wgs["active_in_session"]:
-            self._add_check_row("OK", "Grupa wg-split", "Aktywna w biezacej sesji")
+            self._add_check_row("OK", "Grupa wg-split", "Aktywna w bieżącej sesji")
         else:
-            self._add_check_row("OSTRZEZENIE", "Grupa wg-split", "Uzytkownik nie nalezy do grupy wg-split")
+            self._add_check_row("OSTRZEŻENIE", "Grupa wg-split", "Użytkownik nie należy do grupy wg-split")
 
         self._add_check_row(
-            "OSTRZEZENIE" if report["stub_dns_detected"] else "OK",
+            "OSTRZEŻENIE" if report["stub_dns_detected"] else "OK",
             "Lokalny stub DNS (/etc/resolv.conf)",
             (
-                f"Wykryto {', '.join(report['stub_dns_servers'])} - Split DNS na porcie 53 moze wymagac wyjatku"
+                f"Wykryto {', '.join(report['stub_dns_servers'])} - Split DNS na porcie 53 może wymagać wyjątku"
                 if report["stub_dns_detected"]
                 else "Brak lokalnego stuba 127.0.0.53 / 127.0.0.1"
             ),
@@ -213,20 +213,20 @@ class DiagnosticsView(Gtk.ScrolledWindow):
 
         self._convenient_active = bool(report["convenient_active"])
         if self._convenient_active:
-            self.convenient_label.set_text("Tryb wygodny (sudoers): AKTYWNY (status/up/down/switch/reapply bez hasla)")
-            self.btn_convenient.set_label("Wylacz tryb wygodny")
+            self.convenient_label.set_text("Tryb wygodny (sudoers): AKTYWNY (status/up/down/switch/reapply bez hasła)")
+            self.btn_convenient.set_label("Wyłącz tryb wygodny")
         else:
-            self.convenient_label.set_text("Tryb wygodny (sudoers): WYLACZONY (pelna autoryzacja Polkit)")
-            self.btn_convenient.set_label("Wlacz tryb wygodny")
+            self.convenient_label.set_text("Tryb wygodny (sudoers): WYŁĄCZONY (pełna autoryzacja Polkit)")
+            self.btn_convenient.set_label("Włącz tryb wygodny")
         self.btn_convenient.set_sensitive(h_status == "ok")
 
         cmds = report["commands"]
         if cmds.get("apt_install"):
-            self._add_command_block("1. Brakujace pakiety Debian (sudo apt)", cmds["apt_install"])
+            self._add_command_block("1. Brakujące pakiety Debian (sudo apt)", cmds["apt_install"])
         self._add_command_block("2. Jednorazowy Bootstrap (instalacja helpera, Polkit i grupy)", cmds["bootstrap"])
         self._add_command_block("3. Aktualizacja wg-gui-helper i polityki Polkit", cmds["update_helper"])
         self._add_command_block("4. Tryb ratunkowy (emergency-reset + 1-liner)", cmds["emergency_reset"])
-        self._add_command_block("5. Pelna deinstalacja wg-gui", cmds["uninstall"])
+        self._add_command_block("5. Pełna deinstalacja wg-gui", cmds["uninstall"])
 
         self.show_all()
 
@@ -238,14 +238,14 @@ class DiagnosticsView(Gtk.ScrolledWindow):
                 modal=True,
                 message_type=Gtk.MessageType.WARNING,
                 buttons=Gtk.ButtonsType.OK_CANCEL,
-                text="Ostrzezenie bezpieczenstwa - tryb wygodny (sudoers)",
+                text="Ostrzeżenie bezpieczeństwa - tryb wygodny (sudoers)",
             )
             dlg.format_secondary_text(
-                "Wlaczenie trybu wygodnego pozwala kazdemu procesowi na Twoim koncie "
-                "(w tym przegladarce uruchomionej w wg-split) wywolywac status, up, down, "
-                "switch oraz reapply bez hasla administratora.\n\n"
-                "Komendy modyfikujace pliki (save, adopt, delete, restore, convenient, "
-                "emergency-reset) nadal wymagaja Polkit. Kontynuowac?"
+                "Włączenie trybu wygodnego pozwala każdemu procesowi na Twoim koncie "
+                "(w tym przeglądarce uruchomionej w wg-split) wywoływać status, up, down, "
+                "switch oraz reapply bez hasła administratora.\n\n"
+                "Komendy modyfikujące pliki (save, adopt, delete, restore, convenient, "
+                "emergency-reset) nadal wymagają Polkit. Kontynuować?"
             )
             resp = dlg.run()
             dlg.destroy()
@@ -264,8 +264,8 @@ class DiagnosticsView(Gtk.ScrolledWindow):
 
     def _on_convenient_done(self, res: RunnerResult) -> None:
         if res.ok:
-            state = "wlaczony" if (res.data or {}).get("enabled") else "wylaczony"
-            self.on_notify(f"Tryb wygodny zostal {state}.")
+            state = "włączony" if (res.data or {}).get("enabled") else "wyłączony"
+            self.on_notify(f"Tryb wygodny został {state}.")
             self.refresh_async()
             self.on_state_changed()
         elif res.cancelled:
@@ -273,4 +273,4 @@ class DiagnosticsView(Gtk.ScrolledWindow):
             self.on_notify("Anulowano uwierzytelnienie Polkit.")
         else:
             self.btn_convenient.set_sensitive(True)
-            self.on_notify(f"Blad trybu wygodnego ({res.error_code}): {res.message}")
+            self.on_notify(f"Błąd trybu wygodnego ({res.error_code}): {res.message}")

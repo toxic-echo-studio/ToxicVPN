@@ -81,8 +81,8 @@ class BackupDialog(Gtk.Dialog):
         btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.btn_back1 = Gtk.Button(label="Cofnij o 1 krok (back 1)")
         self.btn_back2 = Gtk.Button(label="Cofnij o 2 kroki (back 2)")
-        self.btn_step = Gtk.Button(label="Przywroc zaznaczony krok")
-        self.btn_orig = Gtk.Button(label="Przywroc oryginal (.VPNbak0)")
+        self.btn_step = Gtk.Button(label="Przywróć zaznaczony krok")
+        self.btn_orig = Gtk.Button(label="Przywróć oryginał (.VPNbak0)")
         self.btn_orig.get_style_context().add_class("btn-danger")
 
         self.btn_back1.connect("clicked", lambda _b: self._confirm_restore("back", "1"))
@@ -128,7 +128,7 @@ class BackupDialog(Gtk.Dialog):
         sel = self.tree.get_selection()
         model, tree_iter = sel.get_selected()
         if tree_iter is None:
-            self.status_label.set_text("Wybierz wiersz z historii, aby przywrocic konkretny krok.")
+            self.status_label.set_text("Wybierz wiersz z historii, aby przywrócić konkretny krok.")
             return
         step_id = int(model[tree_iter][0])
         backup_file = str(model[tree_iter][3])
@@ -146,11 +146,11 @@ class BackupDialog(Gtk.Dialog):
             modal=True,
             message_type=Gtk.MessageType.QUESTION,
             buttons=Gtk.ButtonsType.YES_NO,
-            text=f"Przywrocic profil '{self.profile}' ({desc})?",
+            text=f"Przywrócić profil '{self.profile}' ({desc})?",
         )
         confirm.format_secondary_text(
-            "Spowoduje to nadpisanie biezacego pliku .conf i ustawien profilu. "
-            "Jesli profil jest aktywny, zostanie przeladowany."
+            "Spowoduje to nadpisanie bieżącego pliku .conf i ustawień profilu. "
+            "Jeśli profil jest aktywny, zostanie przeładowany."
         )
         resp = confirm.run()
         confirm.destroy()
@@ -173,10 +173,10 @@ class BackupDialog(Gtk.Dialog):
         self._set_busy(False)
         if res.ok:
             restored_from = (res.data or {}).get("restored_from", "")
-            self.status_label.set_text(f"Przywrocono z: {restored_from}")
+            self.status_label.set_text(f"Przywrócono z: {restored_from}")
             self._load_entries()
             self.on_restored()
         elif res.cancelled:
             self.status_label.set_text("Anulowano uwierzytelnienie Polkit.")
         else:
-            self.status_label.set_text(f"Blad ({res.error_code}): {res.message}")
+            self.status_label.set_text(f"Błąd ({res.error_code}): {res.message}")

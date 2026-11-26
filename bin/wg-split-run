@@ -148,7 +148,7 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
     try:
         require_override, cmd_args = _parse_cli_args(argv)
     except ValueError as exc:
-        e.stderr.write(f"Blad: {exc}\n")
+        e.stderr.write(f"Błąd: {exc}\n")
         e.stderr.write("Usage: wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]\n")
         return 2
 
@@ -158,8 +158,8 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
     except KeyError:
         msg = (
             f"Brak grupy systemowej '{SPLIT_GROUP}'. "
-            f"Utworz ja: sudo groupadd -f {SPLIT_GROUP} && sudo usermod -aG {SPLIT_GROUP} $USER, "
-            "a nastepnie przeloguj sesje XFCE."
+            f"Utwórz ją: sudo groupadd -f {SPLIT_GROUP} && sudo usermod -aG {SPLIT_GROUP} $USER, "
+            "a następnie przeloguj sesję XFCE."
         )
         e.stderr.write(msg + "\n")
         _notify_user(e, "wg-split-run: brak grupy wg-split", msg)
@@ -174,13 +174,13 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
             pass
         if username and username in gr.gr_mem:
             msg = (
-                f"Uzytkownik '{username}' jest w grupie '{SPLIT_GROUP}' w /etc/group, "
-                "ale grupa nie jest jeszcze aktywna w biezacej sesji. Przeloguj sesje XFCE."
+                f"Użytkownik '{username}' jest w grupie '{SPLIT_GROUP}' w /etc/group, "
+                "ale grupa nie jest jeszcze aktywna w bieżącej sesji. Przeloguj sesję XFCE."
             )
         else:
             msg = (
-                f"Biezacy uzytkownik nie nalezy do grupy '{SPLIT_GROUP}'. "
-                f"Wykonaj: sudo usermod -aG {SPLIT_GROUP} $USER i przeloguj sesje XFCE."
+                f"Bieżący użytkownik nie należy do grupy '{SPLIT_GROUP}'. "
+                f"Wykonaj: sudo usermod -aG {SPLIT_GROUP} $USER i przeloguj sesję XFCE."
             )
         e.stderr.write(msg + "\n")
         _notify_user(e, "wg-split-run: wymagane przelogowanie", msg)
@@ -204,9 +204,9 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
 
         nft_present = _check_convenient_nft_status(e)
         if nft_present is False:
-            msg = "Zablokowano start aplikacji: wykryto brak regul zapory nftables (table inet wg_gui)."
+            msg = "Zablokowano start aplikacji: wykryto brak reguł zapory nftables (table inet wg_gui)."
             e.stderr.write(msg + "\n")
-            _notify_user(e, "wg-split-run: brak regul nftables", msg)
+            _notify_user(e, "wg-split-run: brak reguł nftables", msg)
             return GATING_EXIT_CODE
 
     # 3. Uruchomienie aplikacji w grupie wg-split bez interpolacji powloki
