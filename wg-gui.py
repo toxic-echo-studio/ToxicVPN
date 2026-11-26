@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Punkt wejscia aplikacji desktopowej wg-gui (Python 3 + GTK3)."""
+"""Punkt wejscia aplikacji desktopowej ToxicVPN (Python 3 + GTK3)."""
 
 from __future__ import annotations
 
@@ -10,40 +10,41 @@ APP_DIR = Path(__file__).resolve().parent
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
+from core.i18n import init_i18n, t
 
-def _load_gtk3() -> tuple[object, object, object, object]:
+
+def _load_gtk3() -> tuple[object, object, object, object, object]:
     try:
         import gi
 
         gi.require_version("Gtk", "3.0")
         gi.require_version("Gdk", "3.0")
-        from gi.repository import Gdk, Gio, GLib, Gtk
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk
 
-        return Gtk, Gdk, Gio, GLib
+        return Gtk, Gdk, GdkPixbuf, Gio, GLib
     except (ImportError, ValueError) as exc:
-        sys.stderr.write(
-            "BŁĄD: Brak wymaganych bibliotek GTK3 (PyGObject).\n"
-            f"Szczegóły: {exc}\n"
-            "Zainstaluj je w systemie poleceniem:\n"
-            "  sudo apt update && sudo apt install -y python3-gi gir1.2-gtk-3.0\n"
-        )
+        sys.stderr.write(t("app.gtk_missing_error", error=exc))
         sys.exit(1)
 
 
 def main() -> int:
-    Gtk, Gdk, Gio, _GLib = _load_gtk3()
+    init_i18n()
+    Gtk, Gdk, GdkPixbuf, Gio, GLib = _load_gtk3()
     from ui.main_window import MainWindow
 
-    class WgGuiApplication(Gtk.Application):
+    class ToxicVpnApplication(Gtk.Application):
         def __init__(self) -> None:
             super().__init__(
-                application_id="org.wggui.app",
+                application_id="org.toxicecho.toxicvpn",
                 flags=Gio.ApplicationFlags.FLAGS_NONE,
             )
             self._window = None
 
         def do_startup(self) -> None:
             Gtk.Application.do_startup(self)
+            GLib.set_prgname("toxicvpn")
+            GLib.set_application_name(t("app.name"))
             settings = Gtk.Settings.get_default()
             if settings is not None:
                 settings.set_property("gtk-application-prefer-dark-theme", True)
@@ -63,15 +64,23 @@ def main() -> int:
         def do_activate(self) -> None:
             if self._window is None:
                 self._window = MainWindow(self, APP_DIR)
-                icon_path = APP_DIR / "assets" / "wg-gui.svg"
+                png_icon = APP_DIR / "assets" / "toxicvpn-logo.png"
+                svg_icon = APP_DIR / "assets" / "wg-gui.svg"
+                icon_path = png_icon if png_icon.is_file() else svg_icon
                 if icon_path.is_file():
                     try:
-                        self._window.set_icon_from_file(str(icon_path))
+                        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                            str(icon_path), 64, 64, True
+                        )
+                        self._window.set_icon(pixbuf)
                     except Exception:
-                        pass
+                        try:
+                            self._window.set_icon_from_file(str(icon_path))
+                        except Exception:
+                            pass
             self._window.present()
 
-    app = WgGuiApplication()
+    app = ToxicVpnApplication()
     return int(app.run(sys.argv))
 
 

@@ -19,6 +19,19 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional, TextIO
 
+APP_DIR = Path(__file__).resolve().parent.parent
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+try:
+    from core.i18n import init_i18n, t
+except ImportError:  # pragma: no cover - awaryjny fallback przy uruchomieniu standalone
+    def init_i18n(*_args: Any, **_kwargs: Any) -> str:
+        return "en"
+
+    def t(key: str, **kwargs: Any) -> str:
+        return key.format(**kwargs) if kwargs else key
+
 HELPER_PATH = "/usr/local/libexec/wg-gui-helper"
 SPLIT_GROUP = "wg-split"
 GATING_EXIT_CODE = 77
@@ -144,25 +157,22 @@ def _parse_cli_args(argv: list[str]) -> tuple[Optional[bool], list[str]]:
 def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
     """Glowna funkcja wykonawcza wg-split-run."""
     e = env or SplitRunEnv()
+    init_i18n()
 
     try:
         require_override, cmd_args = _parse_cli_args(argv)
     except ValueError as exc:
-        e.stderr.write(f"Błąd: {exc}\n")
-        e.stderr.write("Usage: wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]\n")
+        e.stderr.write(t("split_run.cli_error", error=exc))
+        e.stderr.write(t("split_run.usage"))
         return 2
 
     # 1. Sprawdzenie grupy wg-split i aktywnosci w biezacej sesji
     try:
         gr = e.grp_getgrnam(SPLIT_GROUP)
     except KeyError:
-        msg = (
-            f"Brak grupy systemowej '{SPLIT_GROUP}'. "
-            f"Utwórz ją: sudo groupadd -f {SPLIT_GROUP} && sudo usermod -aG {SPLIT_GROUP} $USER, "
-            "a następnie przeloguj sesję XFCE."
-        )
+        msg = t("split_run.missing_group_msg", group=SPLIT_GROUP)
         e.stderr.write(msg + "\n")
-        _notify_user(e, "wg-split-run: brak grupy wg-split", msg)
+        _notify_user(e, t("split_run.missing_group_title"), msg)
         return 1
 
     active_gids = set(e.getgroups_fn())
@@ -173,17 +183,11 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
         except KeyError:
             pass
         if username and username in gr.gr_mem:
-            msg = (
-                f"Użytkownik '{username}' jest w grupie '{SPLIT_GROUP}' w /etc/group, "
-                "ale grupa nie jest jeszcze aktywna w bieżącej sesji. Przeloguj sesję XFCE."
-            )
+            msg = t("split_run.relogin_msg", user=username, group=SPLIT_GROUP)
         else:
-            msg = (
-                f"Bieżący użytkownik nie należy do grupy '{SPLIT_GROUP}'. "
-                f"Wykonaj: sudo usermod -aG {SPLIT_GROUP} $USER i przeloguj sesję XFCE."
-            )
+            msg = t("split_run.not_member_msg", group=SPLIT_GROUP)
         e.stderr.write(msg + "\n")
-        _notify_user(e, "wg-split-run: wymagane przelogowanie", msg)
+        _notify_user(e, t("split_run.relogin_title"), msg)
         return 1
 
     # 2. Decyzja gatingu VPN
@@ -197,16 +201,16 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
 
     if require_vpn:
         if not _has_active_wg_interface(e.sys_class_net):
-            msg = "Zablokowano start aplikacji: brak aktywnego interfejsu WireGuard VPN."
+            msg = t("split_run.vpn_inactive_msg")
             e.stderr.write(msg + "\n")
-            _notify_user(e, "wg-split-run: VPN nieaktywny", msg)
+            _notify_user(e, t("split_run.vpn_inactive_title"), msg)
             return GATING_EXIT_CODE
 
         nft_present = _check_convenient_nft_status(e)
         if nft_present is False:
-            msg = "Zablokowano start aplikacji: wykryto brak reguł zapory nftables (table inet wg_gui)."
+            msg = t("split_run.nft_missing_msg")
             e.stderr.write(msg + "\n")
-            _notify_user(e, "wg-split-run: brak reguł nftables", msg)
+            _notify_user(e, t("split_run.nft_missing_title"), msg)
             return GATING_EXIT_CODE
 
     # 3. Uruchomienie aplikacji w grupie wg-split bez interpolacji powloki

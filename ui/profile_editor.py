@@ -12,6 +12,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import GLib, Gtk
 
 from core import conf_parser, validator
+from core.i18n import t, translate_error
 from core.runner import HelperRunner, RunnerResult
 from ui.backup_dialog import BackupDialog
 from ui.helpers import kill_switch_label
@@ -27,7 +28,7 @@ class AdoptDialog(Gtk.Dialog):
         on_adopted: Callable[[str], None],
     ) -> None:
         super().__init__(
-            title="Adoptuj profil z /etc/wireguard/",
+            title=t("adopt.title"),
             transient_for=parent,
             modal=True,
         )
@@ -36,7 +37,7 @@ class AdoptDialog(Gtk.Dialog):
         self.on_adopted = on_adopted
         self._files: list[dict[str, Any]] = []
 
-        self.add_button("Anuluj", Gtk.ResponseType.CANCEL)
+        self.add_button(t("common.cancel"), Gtk.ResponseType.CANCEL)
         box = self.get_content_area()
         box.set_spacing(8)
         box.set_margin_start(12)
@@ -44,13 +45,18 @@ class AdoptDialog(Gtk.Dialog):
         box.set_margin_top(10)
         box.set_margin_bottom(10)
 
-        self.info_lbl = Gtk.Label(label="Skanowanie /etc/wireguard/*.conf...")
+        self.info_lbl = Gtk.Label(label=t("adopt.scanning"))
         self.info_lbl.set_xalign(0.0)
         box.pack_start(self.info_lbl, False, False, 0)
 
         self.store = Gtk.ListStore(str, str, str, str)
         self.tree = Gtk.TreeView(model=self.store)
-        for title, col_idx in (("Plik .conf", 0), ("Typ", 1), ("Zakazane dyrektywy", 2), ("Proponowana nazwa", 3)):
+        for title, col_idx in (
+            (t("adopt.col_file"), 0),
+            (t("adopt.col_kind"), 1),
+            (t("adopt.col_forbidden"), 2),
+            (t("adopt.col_suggested"), 3),
+        ):
             col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=col_idx)
             col.set_resizable(True)
             self.tree.append_column(col)
@@ -61,10 +67,10 @@ class AdoptDialog(Gtk.Dialog):
         box.pack_start(sw, True, True, 0)
 
         name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        name_row.pack_start(Gtk.Label(label="Docelowa nazwa profilu (max 15 znakow):"), False, False, 0)
+        name_row.pack_start(Gtk.Label(label=t("adopt.target_name_label")), False, False, 0)
         self.entry_name = Gtk.Entry()
         name_row.pack_start(self.entry_name, True, True, 0)
-        self.btn_adopt = Gtk.Button(label="Adoptuj wybrany")
+        self.btn_adopt = Gtk.Button(label=t("adopt.btn_adopt"))
         self.btn_adopt.get_style_context().add_class("btn-primary")
         self.btn_adopt.set_sensitive(False)
         self.btn_adopt.connect("clicked", self._on_adopt_clicked)
@@ -83,7 +89,9 @@ class AdoptDialog(Gtk.Dialog):
 
     def _on_scan_done(self, res: RunnerResult) -> None:
         if not res.ok:
-            self.info_lbl.set_text(f"Blad skanowania: {res.message}")
+            self.info_lbl.set_text(
+                t("adopt.scan_error", message=translate_error(res.error_code, res.message))
+            )
             return
         self._files = (res.data or {}).get("unmanaged_files", [])
         self.store.clear()
@@ -92,14 +100,14 @@ class AdoptDialog(Gtk.Dialog):
                 [
                     str(f.get("name", "")),
                     str(f.get("profile_kind", "")),
-                    "TAK (odrzucony)" if f.get("has_forbidden") else "Nie",
+                    t("common.yes_rejected") if f.get("has_forbidden") else t("common.no"),
                     str(f.get("suggested_profile", "")),
                 ]
             )
         if self._files:
-            self.info_lbl.set_text(f"Znaleziono {len(self._files)} niezarzadzanych plikow .conf:")
+            self.info_lbl.set_text(t("adopt.found_count", count=len(self._files)))
         else:
-            self.info_lbl.set_text("Brak niezarzadzanych plikow .conf w /etc/wireguard/.")
+            self.info_lbl.set_text(t("adopt.none_found"))
 
     def _on_sel_changed(self, sel: Gtk.TreeSelection) -> None:
         model, it = sel.get_selected()
@@ -107,7 +115,7 @@ class AdoptDialog(Gtk.Dialog):
             self.btn_adopt.set_sensitive(False)
             return
         self.entry_name.set_text(str(model[it][3]))
-        has_forb = str(model[it][2]).startswith("TAK")
+        has_forb = str(model[it][2]) == t("common.yes_rejected")
         self.btn_adopt.set_sensitive(not has_forb)
 
     def _on_adopt_clicked(self, _btn: Gtk.Button) -> None:
@@ -139,7 +147,9 @@ class AdoptDialog(Gtk.Dialog):
             self.destroy()
         else:
             self.btn_adopt.set_sensitive(True)
-            self.info_lbl.set_text(f"Blad adopcji ({res.error_code}): {res.message}")
+            self.info_lbl.set_text(
+                t("adopt.import_error", code=res.error_code, message=translate_error(res.error_code, res.message))
+            )
 
 
 class ProfileSettingsView(Gtk.ScrolledWindow):
@@ -172,19 +182,19 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
 
         # Pasek zarzadzania profilami
         mgmt_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.btn_import = Gtk.Button(label="Importuj .conf")
+        self.btn_import = Gtk.Button(label=t("settings.btn_import"))
         self.btn_import.get_style_context().add_class("btn-primary")
         self.btn_import.connect("clicked", self._on_import_clicked)
 
-        self.btn_adopt = Gtk.Button(label="Adoptuj z /etc/wireguard")
+        self.btn_adopt = Gtk.Button(label=t("settings.btn_adopt"))
         self.btn_adopt.get_style_context().add_class("btn-subtle")
         self.btn_adopt.connect("clicked", self._on_adopt_clicked)
 
-        self.btn_backups = Gtk.Button(label="Kopie zapasowe / Cofnij")
+        self.btn_backups = Gtk.Button(label=t("settings.btn_backups"))
         self.btn_backups.get_style_context().add_class("btn-subtle")
         self.btn_backups.connect("clicked", self._on_backups_clicked)
 
-        self.btn_delete = Gtk.Button(label="Usuń profil")
+        self.btn_delete = Gtk.Button(label=t("settings.btn_delete"))
         self.btn_delete.get_style_context().add_class("btn-danger")
         self.btn_delete.connect("clicked", self._on_delete_clicked)
 
@@ -192,9 +202,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
             mgmt_box.pack_start(b, False, False, 0)
         root.pack_start(mgmt_box, False, False, 0)
 
-        self.custom_warn = Gtk.Label(
-            label="Profil niestandardowy (multi-peer lub brak 0.0.0.0/0): Split Tunneling zablokowany."
-        )
+        self.custom_warn = Gtk.Label(label=t("settings.custom_warn"))
         self.custom_warn.set_xalign(0.0)
         self.custom_warn.set_line_wrap(True)
         self.custom_warn.get_style_context().add_class("warning-box")
@@ -204,24 +212,20 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         sec_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         sec_card.get_style_context().add_class("panel-card")
 
-        self.chk_autostart = Gtk.CheckButton(
-            label="Autostart przy starcie systemu (maks. 1 profil - włączenie wyłącza pozostałe)"
-        )
+        self.chk_autostart = Gtk.CheckButton(label=t("settings.chk_autostart"))
         self.chk_autostart.connect("toggled", self._on_autostart_toggled)
         sec_card.pack_start(self.chk_autostart, False, False, 0)
 
         self.chk_kill_switch = Gtk.CheckButton(label=kill_switch_label("off"))
         sec_card.pack_start(self.chk_kill_switch, False, False, 0)
 
-        self.chk_block_lan = Gtk.CheckButton(label="Blokuj LAN (RFC1918/CGNAT - dotyczy ruchu tunelowanego)")
+        self.chk_block_lan = Gtk.CheckButton(label=t("settings.chk_block_lan"))
         sec_card.pack_start(self.chk_block_lan, False, False, 0)
 
-        self.chk_block_ipv6 = Gtk.CheckButton(label="Blokuj wycieki IPv6 (NDP/MLD drop + admin-prohibited)")
+        self.chk_block_ipv6 = Gtk.CheckButton(label=t("settings.chk_block_ipv6"))
         sec_card.pack_start(self.chk_block_ipv6, False, False, 0)
 
-        self.chk_block_ipv6_global = Gtk.CheckButton(
-            label="Globalna blokada IPv6 (w trybie only_in_tunnel blokuje IPv6 również poza wg-split)"
-        )
+        self.chk_block_ipv6_global = Gtk.CheckButton(label=t("settings.chk_block_ipv6_global"))
         sec_card.pack_start(self.chk_block_ipv6_global, False, False, 0)
         root.pack_start(sec_card, False, False, 0)
 
@@ -230,40 +234,38 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         net_card.get_style_context().add_class("panel-card")
         grid = Gtk.Grid(column_spacing=10, row_spacing=8)
 
-        grid.attach(Gtk.Label(label="Tryb DNS:", xalign=0.0), 0, 0, 1, 1)
+        grid.attach(Gtk.Label(label=t("settings.dns_mode_label"), xalign=0.0), 0, 0, 1, 1)
         self.combo_dns = Gtk.ComboBoxText()
-        self.combo_dns.append("tunnel", "Tunel (DNS z profilu / Proton)")
-        self.combo_dns.append("custom", "Własny IPv4")
-        self.combo_dns.append("system", "Systemowy (bez DNS tunelu)")
+        self.combo_dns.append("tunnel", t("settings.dns_tunnel"))
+        self.combo_dns.append("custom", t("settings.dns_custom"))
+        self.combo_dns.append("system", t("settings.dns_system"))
         self.combo_dns.connect("changed", self._on_dns_mode_changed)
         grid.attach(self.combo_dns, 1, 0, 1, 1)
 
-        grid.attach(Gtk.Label(label="Własny DNS IPv4:", xalign=0.0), 0, 1, 1, 1)
+        grid.attach(Gtk.Label(label=t("settings.custom_dns_label"), xalign=0.0), 0, 1, 1, 1)
         self.entry_custom_dns = Gtk.Entry()
-        self.entry_custom_dns.set_placeholder_text("np. 9.9.9.9")
+        self.entry_custom_dns.set_placeholder_text(t("settings.custom_dns_placeholder"))
         grid.attach(self.entry_custom_dns, 1, 1, 1, 1)
 
-        grid.attach(Gtk.Label(label="MTU (1280..1500):", xalign=0.0), 0, 2, 1, 1)
+        grid.attach(Gtk.Label(label=t("settings.mtu_label"), xalign=0.0), 0, 2, 1, 1)
         self.entry_mtu = Gtk.Entry()
-        self.entry_mtu.set_placeholder_text("opcjonalnie (puste = domyślne)")
+        self.entry_mtu.set_placeholder_text(t("settings.mtu_placeholder"))
         grid.attach(self.entry_mtu, 1, 2, 1, 1)
 
-        grid.attach(Gtk.Label(label="PersistentKeepalive (s):", xalign=0.0), 0, 3, 1, 1)
+        grid.attach(Gtk.Label(label=t("settings.keepalive_label"), xalign=0.0), 0, 3, 1, 1)
         self.entry_keepalive = Gtk.Entry()
-        self.entry_keepalive.set_placeholder_text("opcjonalnie, np. 25")
+        self.entry_keepalive.set_placeholder_text(t("settings.keepalive_placeholder"))
         grid.attach(self.entry_keepalive, 1, 3, 1, 1)
 
         net_card.pack_start(grid, False, False, 0)
 
-        rp_note = Gtk.Label(
-            label="Info: Podczas aktywnej sesji helper tymczasowo ustawia rp_filter=2 (loose) wyłącznie na interfejsie tunelu i WAN."
-        )
+        rp_note = Gtk.Label(label=t("settings.rp_note"))
         rp_note.set_xalign(0.0)
         rp_note.set_line_wrap(True)
         rp_note.get_style_context().add_class("dim-label")
         net_card.pack_start(rp_note, False, False, 2)
 
-        self.btn_save = Gtk.Button(label="Zapisz ustawienia")
+        self.btn_save = Gtk.Button(label=t("settings.btn_save"))
         self.btn_save.get_style_context().add_class("btn-primary")
         self.btn_save.connect("clicked", self._on_save_clicked)
         net_card.pack_start(self.btn_save, False, False, 4)
@@ -350,13 +352,15 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
     def _on_autostart_done(self, res: RunnerResult) -> None:
         self.chk_autostart.set_sensitive(True)
         if res.ok:
-            self.on_notify("Zaktualizowano autostart profilu.")
+            self.on_notify(t("settings.autostart_updated"))
             self.on_profiles_changed(self._profile_name)
         elif res.cancelled:
-            self.on_notify("Anulowano uwierzytelnienie Polkit.")
+            self.on_notify(t("common.polkit_cancelled"))
             self.on_profiles_changed(self._profile_name)
         else:
-            self.on_notify(f"Błąd autostartu ({res.error_code}): {res.message}")
+            self.on_notify(
+                t("settings.autostart_error", code=res.error_code, message=translate_error(res.error_code, res.message))
+            )
             self.on_profiles_changed(self._profile_name)
 
     def _on_save_clicked(self, _btn: Gtk.Button) -> None:
@@ -371,7 +375,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
             mtu_val = int(mtu_raw) if mtu_raw else None
             ka_val = int(ka_raw) if ka_raw else None
         except ValueError:
-            self.on_notify("MTU i PersistentKeepalive muszą być liczbami całkowitymi.")
+            self.on_notify(t("settings.int_error"))
             return
 
         settings = {
@@ -411,22 +415,24 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
     def _on_save_done(self, res: RunnerResult) -> None:
         self.btn_save.set_sensitive(True)
         if res.ok:
-            self.on_notify(f"Zapisano ustawienia profilu '{self._profile_name}'.")
+            self.on_notify(t("settings.saved", profile=self._profile_name))
             self.on_profiles_changed(self._profile_name)
         elif res.cancelled:
-            self.on_notify("Anulowano uwierzytelnienie Polkit.")
+            self.on_notify(t("common.polkit_cancelled"))
         else:
-            self.on_notify(f"Blad zapisu ({res.error_code}): {res.message}")
+            self.on_notify(
+                t("settings.save_error", code=res.error_code, message=translate_error(res.error_code, res.message))
+            )
 
     def _on_import_clicked(self, _btn: Gtk.Button) -> None:
         fc = Gtk.FileChooserDialog(
-            title="Wybierz plik WireGuard .conf",
+            title=t("settings.chooser_title"),
             transient_for=self.parent_window,
             action=Gtk.FileChooserAction.OPEN,
         )
-        fc.add_buttons("Anuluj", Gtk.ResponseType.CANCEL, "Wybierz", Gtk.ResponseType.OK)
+        fc.add_buttons(t("common.cancel"), Gtk.ResponseType.CANCEL, t("settings.chooser_select"), Gtk.ResponseType.OK)
         flt = Gtk.FileFilter()
-        flt.set_name("Konfiguracje WireGuard (*.conf)")
+        flt.set_name(t("settings.chooser_filter"))
         flt.add_pattern("*.conf")
         fc.add_filter(flt)
         resp = fc.run()
@@ -439,24 +445,24 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         try:
             raw_conf = path.read_text(encoding="utf-8")
         except OSError as exc:
-            self.on_notify(f"Nie mozna odczytac pliku: {exc}")
+            self.on_notify(t("settings.read_error", error=exc))
             return
 
         parsed = conf_parser.parse_conf(raw_conf)
         if not parsed.is_valid:
-            self.on_notify(f"Plik .conf zawiera bledy: {parsed.errors[0]}")
+            self.on_notify(t("settings.conf_errors", error=parsed.errors[0]))
             return
 
         suggested = validator.suggest_profile_name(path.name, self._existing_profiles)
-        dlg = Gtk.Dialog(title="Nazwa nowego profilu", transient_for=self.parent_window, modal=True)
-        dlg.add_buttons("Anuluj", Gtk.ResponseType.CANCEL, "Importuj", Gtk.ResponseType.OK)
+        dlg = Gtk.Dialog(title=t("settings.new_profile_title"), transient_for=self.parent_window, modal=True)
+        dlg.add_buttons(t("common.cancel"), Gtk.ResponseType.CANCEL, t("settings.btn_import_confirm"), Gtk.ResponseType.OK)
         box = dlg.get_content_area()
         box.set_spacing(8)
         box.set_margin_start(12)
         box.set_margin_end(12)
         box.set_margin_top(10)
         box.set_margin_bottom(10)
-        box.pack_start(Gtk.Label(label="Nazwa profilu (max 15 znakow, a-zA-Z0-9_-):"), False, False, 0)
+        box.pack_start(Gtk.Label(label=t("settings.new_profile_label")), False, False, 0)
         entry = Gtk.Entry()
         entry.set_text(suggested)
         box.pack_start(entry, False, False, 0)
@@ -496,19 +502,21 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
 
     def _on_import_done(self, res: RunnerResult, new_name: str) -> None:
         if res.ok:
-            self.on_notify(f"Zaimportowano profil '{new_name}'.")
+            self.on_notify(t("settings.imported", profile=new_name))
             self.on_profiles_changed(new_name)
         elif res.cancelled:
-            self.on_notify("Anulowano uwierzytelnienie Polkit.")
+            self.on_notify(t("common.polkit_cancelled"))
         else:
-            self.on_notify(f"Blad importu ({res.error_code}): {res.message}")
+            self.on_notify(
+                t("settings.import_error", code=res.error_code, message=translate_error(res.error_code, res.message))
+            )
 
     def _on_adopt_clicked(self, _btn: Gtk.Button) -> None:
         dlg = AdoptDialog(
             self.parent_window,
             self.runner,
             on_adopted=lambda name: (
-                self.on_notify(f"Zaadoptowano profil '{name}'."),
+                self.on_notify(t("settings.adopted", profile=name)),
                 self.on_profiles_changed(name),
             ),
         )
@@ -535,15 +543,12 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
             modal=True,
             message_type=Gtk.MessageType.WARNING,
             buttons=Gtk.ButtonsType.NONE,
-            text=f"Usunac profil '{self._profile_name}'?",
+            text=t("settings.delete_title", profile=self._profile_name),
         )
-        dlg.format_secondary_text(
-            "Archiwizacja przenosi .conf i kopie .VPNbak* do /etc/wireguard/.wg-gui-archive/. "
-            "Usuniecie trwale kasuje pliki bez mozliwosci odzyskania."
-        )
-        dlg.add_button("Anuluj", Gtk.ResponseType.CANCEL)
-        dlg.add_button("Archiwizuj", 101)
-        dlg.add_button("Usun trwale (purge)", 102)
+        dlg.format_secondary_text(t("settings.delete_body"))
+        dlg.add_button(t("common.cancel"), Gtk.ResponseType.CANCEL)
+        dlg.add_button(t("settings.btn_archive"), 101)
+        dlg.add_button(t("settings.btn_purge"), 102)
         resp = dlg.run()
         dlg.destroy()
 
@@ -561,12 +566,14 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
 
     def _on_delete_done(self, res: RunnerResult) -> None:
         if res.ok:
-            self.on_notify(f"Usunieto profil '{self._profile_name}'.")
+            self.on_notify(t("settings.deleted", profile=self._profile_name))
             self.on_profiles_changed(None)
         elif res.cancelled:
-            self.on_notify("Anulowano uwierzytelnienie Polkit.")
+            self.on_notify(t("common.polkit_cancelled"))
         else:
-            self.on_notify(f"Blad usuwania ({res.error_code}): {res.message}")
+            self.on_notify(
+                t("settings.delete_error", code=res.error_code, message=translate_error(res.error_code, res.message))
+            )
 
 
 class RawConfEditorView(Gtk.Box):
@@ -594,20 +601,18 @@ class RawConfEditorView(Gtk.Box):
         self._can_modify = True
 
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        btn_load = Gtk.Button(label="Wczytaj z pliku .conf")
+        btn_load = Gtk.Button(label=t("raw.btn_load"))
         btn_load.get_style_context().add_class("btn-subtle")
         btn_load.connect("clicked", self._on_load_file)
         top.pack_start(btn_load, False, False, 0)
 
-        self.btn_save_raw = Gtk.Button(label="Zapisz Raw .conf")
+        self.btn_save_raw = Gtk.Button(label=t("raw.btn_save"))
         self.btn_save_raw.get_style_context().add_class("btn-primary")
         self.btn_save_raw.connect("clicked", self._on_save_raw)
         top.pack_end(self.btn_save_raw, False, False, 0)
         self.pack_start(top, False, False, 0)
 
-        self.validation_lbl = Gtk.Label(
-            label="Wklej lub wczytaj plik .conf, aby zmodyfikować sekcję użytkownika wybranego profilu."
-        )
+        self.validation_lbl = Gtk.Label(label=t("raw.hint"))
         self.validation_lbl.set_xalign(0.0)
         self.validation_lbl.set_line_wrap(True)
         self.pack_start(self.validation_lbl, False, False, 0)
@@ -623,7 +628,7 @@ class RawConfEditorView(Gtk.Box):
         paned.pack1(sw1, True, False)
 
         ro_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        ro_hdr = Gtk.Label(label="Tylko do odczytu - deterministycznie regenerowany przez wg-gui-helper:")
+        ro_hdr = Gtk.Label(label=t("raw.ro_header"))
         ro_hdr.set_xalign(0.0)
         ro_hdr.get_style_context().add_class("dim-label")
         ro_box.pack_start(ro_hdr, False, False, 0)
@@ -645,7 +650,7 @@ class RawConfEditorView(Gtk.Box):
         self._split_mode = split_mode
         self._can_modify = can_modify
         self.ro_buf.set_text(
-            conf_parser.preview_managed_block(profile or "<profil>", split_mode)
+            conf_parser.preview_managed_block(profile or t("raw.profile_placeholder"), split_mode)
         )
         self._validate_current_buffer()
 
@@ -659,27 +664,27 @@ class RawConfEditorView(Gtk.Box):
             False,
         )
         if not text.strip():
-            self.validation_lbl.set_text("Bufor pusty (wybierz plik lub wpisz konfigurację WireGuard).")
+            self.validation_lbl.set_text(t("raw.buffer_empty"))
             self.btn_save_raw.set_sensitive(False)
             return
 
         res = conf_parser.parse_conf(text)
         if res.is_valid:
             self.validation_lbl.set_text(
-                f"Walidacja OK (typ: {res.profile_kind}, peers: {res.peer_count})."
+                t("raw.validation_ok", kind=res.profile_kind, peers=res.peer_count)
             )
             self.btn_save_raw.set_sensitive(bool(self._profile_name and self._can_modify))
         else:
-            self.validation_lbl.set_text("BŁĄD: " + " | ".join(res.errors))
+            self.validation_lbl.set_text(t("raw.validation_err", errors=" | ".join(res.errors)))
             self.btn_save_raw.set_sensitive(False)
 
     def _on_load_file(self, _btn: Gtk.Button) -> None:
         fc = Gtk.FileChooserDialog(
-            title="Wczytaj plik .conf do edytora",
+            title=t("raw.chooser_title"),
             transient_for=self.parent_window,
             action=Gtk.FileChooserAction.OPEN,
         )
-        fc.add_buttons("Anuluj", Gtk.ResponseType.CANCEL, "Wczytaj", Gtk.ResponseType.OK)
+        fc.add_buttons(t("common.cancel"), Gtk.ResponseType.CANCEL, t("raw.btn_load_confirm"), Gtk.ResponseType.OK)
         resp = fc.run()
         chosen = fc.get_filename()
         fc.destroy()
@@ -687,7 +692,7 @@ class RawConfEditorView(Gtk.Box):
             try:
                 self.editor_buf.set_text(Path(chosen).read_text(encoding="utf-8"))
             except OSError as exc:
-                self.on_notify(f"Nie mozna wczytac pliku: {exc}")
+                self.on_notify(t("raw.read_error", error=exc))
 
     def _on_save_raw(self, _btn: Gtk.Button) -> None:
         if not self._profile_name:
@@ -716,9 +721,11 @@ class RawConfEditorView(Gtk.Box):
     def _on_save_done(self, res: RunnerResult) -> None:
         self._validate_current_buffer()
         if res.ok:
-            self.on_notify(f"Zapisano Raw .conf dla profilu '{self._profile_name}'.")
+            self.on_notify(t("raw.saved", profile=self._profile_name))
             self.on_saved(self._profile_name)
         elif res.cancelled:
-            self.on_notify("Anulowano uwierzytelnienie Polkit.")
+            self.on_notify(t("common.polkit_cancelled"))
         else:
-            self.on_notify(f"Błąd zapisu Raw ({res.error_code}): {res.message}")
+            self.on_notify(
+                t("raw.save_error", code=res.error_code, message=translate_error(res.error_code, res.message))
+            )

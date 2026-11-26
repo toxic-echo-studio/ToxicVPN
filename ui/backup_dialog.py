@@ -11,6 +11,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import GLib, Gtk
 
 from core import system_probe
+from core.i18n import t, translate_error
 from core.runner import HelperRunner, RunnerResult
 
 
@@ -25,7 +26,7 @@ class BackupDialog(Gtk.Dialog):
         on_restored: Callable[[], None],
     ) -> None:
         super().__init__(
-            title=f"Kopie zapasowe - {profile}",
+            title=t("backup.title", profile=profile),
             transient_for=parent,
             modal=True,
         )
@@ -35,7 +36,7 @@ class BackupDialog(Gtk.Dialog):
         self.on_restored = on_restored
         self._busy = False
 
-        self.add_button("Zamknij", Gtk.ResponseType.CLOSE)
+        self.add_button(t("common.close"), Gtk.ResponseType.CLOSE)
 
         box = self.get_content_area()
         box.set_spacing(8)
@@ -44,12 +45,7 @@ class BackupDialog(Gtk.Dialog):
         box.set_margin_top(10)
         box.set_margin_bottom(10)
 
-        header = Gtk.Label(
-            label=(
-                f"Historia operacji i kopii krokowych dla profilu '{profile}'. "
-                "Kopia pierwotna (.VPNbak0) pozostaje nienaruszalna."
-            )
-        )
+        header = Gtk.Label(label=t("backup.header", profile=profile))
         header.set_xalign(0.0)
         header.set_line_wrap(True)
         box.pack_start(header, False, False, 0)
@@ -60,11 +56,11 @@ class BackupDialog(Gtk.Dialog):
         self.tree.set_headers_visible(True)
 
         columns = (
-            ("Krok", 0, 55),
-            ("Czas UTC", 1, 165),
-            ("Akcja", 2, 80),
-            ("Plik kopii", 3, 180),
-            ("Opis", 4, 180),
+            (t("backup.col_step"), 0, 55),
+            (t("backup.col_time"), 1, 165),
+            (t("backup.col_action"), 2, 80),
+            (t("backup.col_file"), 3, 180),
+            (t("backup.col_note"), 4, 180),
         )
         for title, col_idx, width in columns:
             renderer = Gtk.CellRendererText()
@@ -79,10 +75,10 @@ class BackupDialog(Gtk.Dialog):
         box.pack_start(scrolled, True, True, 0)
 
         btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.btn_back1 = Gtk.Button(label="Cofnij o 1 krok (back 1)")
-        self.btn_back2 = Gtk.Button(label="Cofnij o 2 kroki (back 2)")
-        self.btn_step = Gtk.Button(label="Przywróć zaznaczony krok")
-        self.btn_orig = Gtk.Button(label="Przywróć oryginał (.VPNbak0)")
+        self.btn_back1 = Gtk.Button(label=t("backup.btn_back1"))
+        self.btn_back2 = Gtk.Button(label=t("backup.btn_back2"))
+        self.btn_step = Gtk.Button(label=t("backup.btn_step"))
+        self.btn_orig = Gtk.Button(label=t("backup.btn_orig"))
         self.btn_orig.get_style_context().add_class("btn-danger")
 
         self.btn_back1.connect("clicked", lambda _b: self._confirm_restore("back", "1"))
@@ -128,12 +124,12 @@ class BackupDialog(Gtk.Dialog):
         sel = self.tree.get_selection()
         model, tree_iter = sel.get_selected()
         if tree_iter is None:
-            self.status_label.set_text("Wybierz wiersz z historii, aby przywrócić konkretny krok.")
+            self.status_label.set_text(t("backup.select_row"))
             return
         step_id = int(model[tree_iter][0])
         backup_file = str(model[tree_iter][3])
         if backup_file == "-":
-            self.status_label.set_text("Wybrany wpis nie posiada przypisanego pliku kopii.")
+            self.status_label.set_text(t("backup.no_file_for_entry"))
             return
         self._confirm_restore("step", str(step_id))
 
@@ -146,19 +142,16 @@ class BackupDialog(Gtk.Dialog):
             modal=True,
             message_type=Gtk.MessageType.QUESTION,
             buttons=Gtk.ButtonsType.YES_NO,
-            text=f"Przywrócić profil '{self.profile}' ({desc})?",
+            text=t("backup.confirm_title", profile=self.profile, desc=desc),
         )
-        confirm.format_secondary_text(
-            "Spowoduje to nadpisanie bieżącego pliku .conf i ustawień profilu. "
-            "Jeśli profil jest aktywny, zostanie przeładowany."
-        )
+        confirm.format_secondary_text(t("backup.confirm_body"))
         resp = confirm.run()
         confirm.destroy()
         if resp != Gtk.ResponseType.YES:
             return
 
         self._set_busy(True)
-        self.status_label.set_text(f"Przywracanie ({desc})...")
+        self.status_label.set_text(t("backup.restoring", desc=desc))
         args = [self.profile, mode] if value is None else [self.profile, mode, str(value)]
         self.runner.run_helper_async(
             "restore",
@@ -173,10 +166,12 @@ class BackupDialog(Gtk.Dialog):
         self._set_busy(False)
         if res.ok:
             restored_from = (res.data or {}).get("restored_from", "")
-            self.status_label.set_text(f"Przywrócono z: {restored_from}")
+            self.status_label.set_text(t("backup.restored_from", path=restored_from))
             self._load_entries()
             self.on_restored()
         elif res.cancelled:
-            self.status_label.set_text("Anulowano uwierzytelnienie Polkit.")
+            self.status_label.set_text(t("common.polkit_cancelled"))
         else:
-            self.status_label.set_text(f"Błąd ({res.error_code}): {res.message}")
+            self.status_label.set_text(
+                t("backup.restore_error", code=res.error_code, message=translate_error(res.error_code, res.message))
+            )

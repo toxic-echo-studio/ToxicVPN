@@ -13,6 +13,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from core import desktop_gen, system_probe
+from core.i18n import t, translate_error
 from core.runner import HelperRunner, RunnerResult
 
 
@@ -48,23 +49,23 @@ class DiagnosticsView(Gtk.ScrolledWindow):
 
         # Gorny pasek odswiezania i trybu wygodnego
         top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.btn_refresh = Gtk.Button(label="Odśwież diagnostykę")
+        self.btn_refresh = Gtk.Button(label=t("diag.btn_refresh"))
         self.btn_refresh.get_style_context().add_class("btn-subtle")
         self.btn_refresh.connect("clicked", lambda _b: self.refresh_async())
         top_box.pack_start(self.btn_refresh, False, False, 0)
 
-        self.convenient_label = Gtk.Label(label="Tryb wygodny (sudoers): sprawdzanie...")
+        self.convenient_label = Gtk.Label(label=t("diag.convenient_checking"))
         self.convenient_label.set_xalign(0.0)
         top_box.pack_start(self.convenient_label, True, True, 8)
 
-        self.btn_convenient = Gtk.Button(label="Włącz tryb wygodny")
+        self.btn_convenient = Gtk.Button(label=t("diag.btn_convenient_enable"))
         self.btn_convenient.get_style_context().add_class("btn-subtle")
         self.btn_convenient.connect("clicked", self._on_toggle_convenient)
         top_box.pack_end(self.btn_convenient, False, False, 0)
         root.pack_start(top_box, False, False, 0)
 
         # Lista wynikow kontroli
-        checks_title = Gtk.Label(label="Kontrole środowiska i bezpieczeństwa")
+        checks_title = Gtk.Label(label=t("diag.checks_title"))
         checks_title.set_xalign(0.0)
         checks_title.get_style_context().add_class("section-title")
         root.pack_start(checks_title, False, False, 0)
@@ -74,7 +75,7 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         root.pack_start(self.checks_box, False, False, 0)
 
         # Karta skrotow aplikacji (Menu XFCE i Pulpit)
-        shortcuts_title = Gtk.Label(label="Skróty aplikacji (Menu XFCE i Pulpit)")
+        shortcuts_title = Gtk.Label(label=t("diag.shortcuts_title"))
         shortcuts_title.set_xalign(0.0)
         shortcuts_title.get_style_context().add_class("section-title")
         root.pack_start(shortcuts_title, False, False, 0)
@@ -83,22 +84,22 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         sc_card.get_style_context().add_class("panel-card")
 
         menu_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.menu_sc_lbl = Gtk.Label(label="Menu XFCE: sprawdzanie...")
+        self.menu_sc_lbl = Gtk.Label(label=t("main.menu_checking"))
         self.menu_sc_lbl.set_xalign(0.0)
         self.menu_sc_lbl.set_line_wrap(True)
         menu_row.pack_start(self.menu_sc_lbl, True, True, 0)
-        self.btn_menu_sc = Gtk.Button(label="Dodaj do menu XFCE")
+        self.btn_menu_sc = Gtk.Button(label=t("main.menu_add"))
         self.btn_menu_sc.get_style_context().add_class("btn-subtle")
         self.btn_menu_sc.connect("clicked", lambda _b: self._on_toggle_menu_shortcut())
         menu_row.pack_end(self.btn_menu_sc, False, False, 0)
         sc_card.pack_start(menu_row, False, False, 0)
 
         desk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.desk_sc_lbl = Gtk.Label(label="Pulpit: sprawdzanie...")
+        self.desk_sc_lbl = Gtk.Label(label=t("main.desktop_checking"))
         self.desk_sc_lbl.set_xalign(0.0)
         self.desk_sc_lbl.set_line_wrap(True)
         desk_row.pack_start(self.desk_sc_lbl, True, True, 0)
-        self.btn_desk_sc = Gtk.Button(label="Dodaj ikonę na pulpit")
+        self.btn_desk_sc = Gtk.Button(label=t("main.desktop_add"))
         self.btn_desk_sc.get_style_context().add_class("btn-subtle")
         self.btn_desk_sc.connect("clicked", lambda _b: self._on_toggle_desktop_shortcut())
         desk_row.pack_end(self.btn_desk_sc, False, False, 0)
@@ -108,7 +109,7 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         self.refresh_shortcuts()
 
         # Bloki komend do skopiowania
-        cmds_title = Gtk.Label(label="Gotowe polecenia administratora (tylko do skopiowania)")
+        cmds_title = Gtk.Label(label=t("diag.cmds_title"))
         cmds_title.set_xalign(0.0)
         cmds_title.get_style_context().add_class("section-title")
         root.pack_start(cmds_title, False, False, 0)
@@ -121,30 +122,30 @@ class DiagnosticsView(Gtk.ScrolledWindow):
     def refresh_shortcuts(self) -> None:
         st = desktop_gen.get_app_shortcut_status()
         if st["menu_installed"]:
-            self.menu_sc_lbl.set_text(f"Menu XFCE: zainstalowany ({st['menu_path']})")
-            self.btn_menu_sc.set_label("Usuń z menu XFCE")
+            self.menu_sc_lbl.set_text(t("diag.menu_installed", path=st["menu_path"]))
+            self.btn_menu_sc.set_label(t("main.menu_remove"))
         else:
-            self.menu_sc_lbl.set_text(f"Menu XFCE: brak ({st['menu_path']})")
-            self.btn_menu_sc.set_label("Dodaj do menu XFCE")
+            self.menu_sc_lbl.set_text(t("diag.menu_missing", path=st["menu_path"]))
+            self.btn_menu_sc.set_label(t("main.menu_add"))
 
         if st["desktop_installed"]:
-            self.desk_sc_lbl.set_text(f"Pulpit: ikona zainstalowana ({st['desktop_path']})")
-            self.btn_desk_sc.set_label("Usuń ikonę z pulpitu")
+            self.desk_sc_lbl.set_text(t("diag.desktop_installed", path=st["desktop_path"]))
+            self.btn_desk_sc.set_label(t("main.desktop_remove"))
         else:
-            self.desk_sc_lbl.set_text(f"Pulpit: brak ikony ({st['desktop_path']})")
-            self.btn_desk_sc.set_label("Dodaj ikonę na pulpit")
+            self.desk_sc_lbl.set_text(t("diag.desktop_missing", path=st["desktop_path"]))
+            self.btn_desk_sc.set_label(t("main.desktop_add"))
 
     def _on_toggle_menu_shortcut(self) -> None:
         st = desktop_gen.get_app_shortcut_status()
         try:
             if st["menu_installed"]:
                 desktop_gen.remove_app_menu_shortcut()
-                self.on_notify(f"Usunięto skrót z menu XFCE: {st['menu_path']}")
+                self.on_notify(t("main.shortcut_menu_removed", path=st["menu_path"]))
             else:
                 path = desktop_gen.install_app_menu_shortcut(self.app_dir)
-                self.on_notify(f"Dodano skrót do menu XFCE: {path}")
+                self.on_notify(t("main.shortcut_menu_added", path=path))
         except OSError as exc:
-            self.on_notify(f"Błąd obsługi skrótu menu XFCE: {exc}")
+            self.on_notify(t("main.shortcut_menu_error", error=exc))
         self.refresh_shortcuts()
         if self.on_shortcuts_changed is not None:
             self.on_shortcuts_changed()
@@ -154,12 +155,12 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         try:
             if st["desktop_installed"]:
                 desktop_gen.remove_app_desktop_shortcut()
-                self.on_notify(f"Usunięto ikonę z pulpitu: {st['desktop_path']}")
+                self.on_notify(t("main.shortcut_desktop_removed", path=st["desktop_path"]))
             else:
                 path = desktop_gen.install_app_desktop_shortcut(self.app_dir)
-                self.on_notify(f"Dodano ikonę na pulpit: {path}")
+                self.on_notify(t("main.shortcut_desktop_added", path=path))
         except OSError as exc:
-            self.on_notify(f"Błąd obsługi ikony pulpitu: {exc}")
+            self.on_notify(t("main.shortcut_desktop_error", error=exc))
         self.refresh_shortcuts()
         if self.on_shortcuts_changed is not None:
             self.on_shortcuts_changed()
@@ -173,16 +174,20 @@ class DiagnosticsView(Gtk.ScrolledWindow):
 
         threading.Thread(target=_worker, name="wg-diag", daemon=True).start()
 
-    def _add_check_row(self, status_tag: str, title: str, detail: str) -> None:
+    def _add_check_row(self, status_level: str, title: str, detail: str) -> None:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        if status_level == "ok":
+            status_tag = t("diag.tag_ok")
+            css_cls = "pill-connected"
+        elif status_level == "warn":
+            status_tag = t("diag.tag_warn")
+            css_cls = "pill-warn"
+        else:
+            status_tag = t("diag.tag_missing")
+            css_cls = "pill-danger"
         pill = Gtk.Label(label=status_tag)
         pill.set_size_request(95, -1)
-        if status_tag == "OK":
-            pill.get_style_context().add_class("pill-connected")
-        elif status_tag == "OSTRZEŻENIE":
-            pill.get_style_context().add_class("pill-warn")
-        else:
-            pill.get_style_context().add_class("pill-danger")
+        pill.get_style_context().add_class(css_cls)
         row.pack_start(pill, False, False, 0)
 
         lbl = Gtk.Label(label=f"{title}: {detail}")
@@ -203,9 +208,9 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         lbl.get_style_context().add_class("section-title")
         hdr.pack_start(lbl, True, True, 0)
 
-        copy_btn = Gtk.Button(label="Kopiuj do schowka")
+        copy_btn = Gtk.Button(label=t("diag.copy_btn"))
         copy_btn.get_style_context().add_class("btn-subtle")
-        copy_btn.connect("clicked", lambda _b, txt=command_text, t=title: self._copy_to_clipboard(txt, t))
+        copy_btn.connect("clicked", lambda _b, txt=command_text, lbl_t=title: self._copy_to_clipboard(txt, lbl_t))
         hdr.pack_end(copy_btn, False, False, 0)
         card.pack_start(hdr, False, False, 0)
 
@@ -222,7 +227,7 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         cb.set_text(text, -1)
         cb.store()
-        self.on_notify(f"Skopiowano do schowka: {label}")
+        self.on_notify(t("diag.copied", label=label))
 
     def _apply_report(self, report: dict[str, Any]) -> None:
         self.btn_refresh.set_sensitive(True)
@@ -234,81 +239,77 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         helper = report["helper"]
         h_status = helper["status"]
         self._add_check_row(
-            "OK" if h_status == "ok" else "BRAK",
-            "Backend wg-gui-helper",
+            "ok" if h_status == "ok" else "missing",
+            t("diag.helper_title"),
             helper["message"],
         )
 
         self._add_check_row(
-            "OK" if report["policy_present"] else "BRAK",
-            "Polityka Polkit",
-            "Zainstalowana" if report["policy_present"] else "Brak pliku org.wggui.helper.policy",
+            "ok" if report["policy_present"] else "missing",
+            t("diag.policy_title"),
+            t("diag.policy_installed") if report["policy_present"] else t("diag.policy_missing"),
         )
 
         agents = report["polkit_agents"]
         self._add_check_row(
-            "OK" if agents else "OSTRZEŻENIE",
-            "Agent Polkit w sesji",
-            ", ".join(agents) if agents else "Nie wykryto działającego agenta Polkit (okienko hasła może nie wyskoczyć)",
+            "ok" if agents else "warn",
+            t("diag.polkit_title"),
+            ", ".join(agents) if agents else t("diag.polkit_missing"),
         )
 
         for tool in report["tools"]:
             self._add_check_row(
-                "OK" if tool["present"] else "BRAK",
-                f"Narzędzie {tool['name']}",
-                f"{tool['role']} (pakiet: {tool['package']})",
+                "ok" if tool["present"] else "missing",
+                t("diag.tool_title", name=tool["name"]),
+                t("diag.tool_detail", role=tool["role"], package=tool["package"]),
             )
 
         self._add_check_row(
-            "OSTRZEŻENIE" if report["primary_group_warning"] else "OK",
-            f"Grupa główna ({report['primary_group']})",
+            "warn" if report["primary_group_warning"] else "ok",
+            t("diag.primary_group_title", group=report["primary_group"]),
             (
-                "Współdzielona grupa 'users' - inni lokalni użytkownicy mogą czytać /var/lib/wg-gui/"
+                t("diag.primary_group_warn")
                 if report["primary_group_warning"]
-                else f"Izolowana grupa podstawowa użytkownika '{report['username']}'"
+                else t("diag.primary_group_ok", user=report["username"])
             ),
         )
 
         wgs = report["wg_split"]
         if not wgs["exists"]:
-            self._add_check_row("BRAK", "Grupa wg-split", "Grupa nie istnieje w systemie")
+            self._add_check_row("missing", t("diag.wg_split_title"), t("diag.wg_split_missing"))
         elif wgs["relogin_needed"]:
-            self._add_check_row(
-                "OSTRZEŻENIE",
-                "Grupa wg-split",
-                "Użytkownik dodany w /etc/group, ale wymagane przelogowanie sesji XFCE",
-            )
+            self._add_check_row("warn", t("diag.wg_split_title"), t("diag.wg_split_relogin"))
         elif wgs["active_in_session"]:
-            self._add_check_row("OK", "Grupa wg-split", "Aktywna w bieżącej sesji")
+            self._add_check_row("ok", t("diag.wg_split_title"), t("diag.wg_split_active"))
         else:
-            self._add_check_row("OSTRZEŻENIE", "Grupa wg-split", "Użytkownik nie należy do grupy wg-split")
+            self._add_check_row("warn", t("diag.wg_split_title"), t("diag.wg_split_not_member"))
 
         self._add_check_row(
-            "OSTRZEŻENIE" if report["stub_dns_detected"] else "OK",
-            "Lokalny stub DNS (/etc/resolv.conf)",
+            "warn" if report["stub_dns_detected"] else "ok",
+            t("diag.stub_dns_title"),
             (
-                f"Wykryto {', '.join(report['stub_dns_servers'])} - Split DNS na porcie 53 może wymagać wyjątku"
+                t("diag.stub_dns_warn", servers=", ".join(report["stub_dns_servers"]))
                 if report["stub_dns_detected"]
-                else "Brak lokalnego stuba 127.0.0.53 / 127.0.0.1"
+                else t("diag.stub_dns_ok")
             ),
         )
 
         self._convenient_active = bool(report["convenient_active"])
         if self._convenient_active:
-            self.convenient_label.set_text("Tryb wygodny (sudoers): AKTYWNY (status/up/down/switch/reapply bez hasła)")
-            self.btn_convenient.set_label("Wyłącz tryb wygodny")
+            self.convenient_label.set_text(t("diag.convenient_active"))
+            self.btn_convenient.set_label(t("diag.btn_convenient_disable"))
         else:
-            self.convenient_label.set_text("Tryb wygodny (sudoers): WYŁĄCZONY (pełna autoryzacja Polkit)")
-            self.btn_convenient.set_label("Włącz tryb wygodny")
+            self.convenient_label.set_text(t("diag.convenient_inactive"))
+            self.btn_convenient.set_label(t("diag.btn_convenient_enable"))
         self.btn_convenient.set_sensitive(h_status == "ok")
 
         cmds = report["commands"]
         if cmds.get("apt_install"):
-            self._add_command_block("1. Brakujące pakiety Debian (sudo apt)", cmds["apt_install"])
-        self._add_command_block("2. Jednorazowy Bootstrap (instalacja helpera, Polkit i grupy)", cmds["bootstrap"])
-        self._add_command_block("3. Aktualizacja wg-gui-helper i polityki Polkit", cmds["update_helper"])
-        self._add_command_block("4. Tryb ratunkowy (emergency-reset + 1-liner)", cmds["emergency_reset"])
-        self._add_command_block("5. Pełna deinstalacja wg-gui", cmds["uninstall"])
+            self._add_command_block(t("diag.cmd_apt"), cmds["apt_install"])
+        self._add_command_block(t("diag.cmd_bootstrap"), cmds["bootstrap"])
+        self._add_command_block(t("diag.cmd_update_helper"), cmds["update_helper"])
+        self._add_command_block(t("diag.cmd_emergency"), cmds["emergency_reset"])
+        self._add_command_block(t("diag.cmd_uninstall"), cmds["uninstall"])
 
         self.show_all()
 
@@ -320,15 +321,9 @@ class DiagnosticsView(Gtk.ScrolledWindow):
                 modal=True,
                 message_type=Gtk.MessageType.WARNING,
                 buttons=Gtk.ButtonsType.OK_CANCEL,
-                text="Ostrzeżenie bezpieczeństwa - tryb wygodny (sudoers)",
+                text=t("diag.convenient_warn_title"),
             )
-            dlg.format_secondary_text(
-                "Włączenie trybu wygodnego pozwala każdemu procesowi na Twoim koncie "
-                "(w tym przeglądarce uruchomionej w wg-split) wywoływać status, up, down, "
-                "switch oraz reapply bez hasła administratora.\n\n"
-                "Komendy modyfikujące pliki (save, adopt, delete, restore, convenient, "
-                "emergency-reset) nadal wymagają Polkit. Kontynuować?"
-            )
+            dlg.format_secondary_text(t("diag.convenient_warn_body"))
             resp = dlg.run()
             dlg.destroy()
             if resp != Gtk.ResponseType.OK:
@@ -346,13 +341,15 @@ class DiagnosticsView(Gtk.ScrolledWindow):
 
     def _on_convenient_done(self, res: RunnerResult) -> None:
         if res.ok:
-            state = "włączony" if (res.data or {}).get("enabled") else "wyłączony"
-            self.on_notify(f"Tryb wygodny został {state}.")
+            msg_key = "diag.convenient_enabled" if (res.data or {}).get("enabled") else "diag.convenient_disabled"
+            self.on_notify(t(msg_key))
             self.refresh_async()
             self.on_state_changed()
         elif res.cancelled:
             self.btn_convenient.set_sensitive(True)
-            self.on_notify("Anulowano uwierzytelnienie Polkit.")
+            self.on_notify(t("common.polkit_cancelled"))
         else:
             self.btn_convenient.set_sensitive(True)
-            self.on_notify(f"Błąd trybu wygodnego ({res.error_code}): {res.message}")
+            self.on_notify(
+                t("diag.convenient_error", code=res.error_code, message=translate_error(res.error_code, res.message))
+            )

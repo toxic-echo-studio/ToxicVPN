@@ -20,6 +20,7 @@ from core.constants import (
     SYS_CLASS_NET,
     VAR_LIB_DIR,
 )
+from core.i18n import t
 from core.validator import is_wireguard_iface
 
 POLKIT_AGENTS = (
@@ -32,12 +33,12 @@ POLKIT_AGENTS = (
 )
 
 TOOL_SPECS = (
-    ("wg", "wireguard-tools", "Interfejs CLI WireGuard"),
-    ("wg-quick", "wireguard-tools", "Skrypt podnoszenia i zamykania tuneli WireGuard"),
-    ("nft", "nftables", "Zapora sieciowa (Kill Switch, blokada IPv6, Split DNS)"),
-    ("resolvconf", "openresolv", "Zarządzanie DNS przez wg-quick"),
-    ("pkexec", "pkexec", "Okienko uwierzytelniania administratora Polkit"),
-    ("sg", "login", "Uruchamianie aplikacji w grupie wg-split"),
+    ("wg", "wireguard-tools", "probe.tool_wg"),
+    ("wg-quick", "wireguard-tools", "probe.tool_wg"),
+    ("nft", "nftables", "probe.tool_nft"),
+    ("resolvconf", "openresolv", "probe.tool_resolvconf"),
+    ("pkexec", "pkexec", "probe.tool_pkexec"),
+    ("sg", "login", "probe.tool_sg"),
 )
 
 
@@ -217,7 +218,7 @@ def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
             "status": "missing",
             "api_version": None,
             "expected_version": HELPER_API_VERSION,
-            "message": f"Brak zainstalowanego helpera: {e.helper_path}",
+            "message": t("probe.helper_missing"),
         }
 
     res = e.cmd_runner([e.helper_path, "version"])
@@ -226,7 +227,7 @@ def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
             "status": "missing",
             "api_version": None,
             "expected_version": HELPER_API_VERSION,
-            "message": f"Nie można uruchomić helpera {e.helper_path}: {res.stderr.strip()}",
+            "message": t("probe.helper_not_exec"),
         }
     try:
         payload = json.loads(res.stdout)
@@ -235,7 +236,7 @@ def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
             "status": "error",
             "api_version": None,
             "expected_version": HELPER_API_VERSION,
-            "message": f"Niepoprawny JSON z helpera (rc={res.returncode}): {res.stderr.strip()}",
+            "message": t("probe.helper_bad_output", detail=f"rc={res.returncode}: {res.stderr.strip()}"),
         }
 
     if not payload.get("ok"):
@@ -243,7 +244,7 @@ def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
             "status": "error",
             "api_version": None,
             "expected_version": HELPER_API_VERSION,
-            "message": str(payload.get("message", "Nieznany błąd helpera")),
+            "message": str(payload.get("message", t("error.UNKNOWN"))),
         }
 
     api_ver = payload.get("data", {}).get("api_version")
@@ -252,14 +253,14 @@ def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
             "status": "version_mismatch",
             "api_version": api_ver,
             "expected_version": HELPER_API_VERSION,
-            "message": f"Niezgodna wersja API helpera: {api_ver} (wymagana {HELPER_API_VERSION}).",
+            "message": t("probe.helper_mismatch", found=api_ver, expected=HELPER_API_VERSION),
         }
 
     return {
         "status": "ok",
         "api_version": api_ver,
         "expected_version": HELPER_API_VERSION,
-        "message": "OK",
+        "message": t("probe.helper_ok", version=api_ver),
     }
 
 
@@ -315,9 +316,9 @@ def run_diagnostics(
     tools: list[dict[str, Any]] = []
     missing_packages: list[str] = []
 
-    for binary, pkg, role in TOOL_SPECS:
+    for binary, pkg, role_key in TOOL_SPECS:
         found = e.which_fn(binary) is not None
-        tools.append({"name": binary, "package": pkg, "role": role, "present": found})
+        tools.append({"name": binary, "package": pkg, "role": t(role_key), "present": found})
         if not found and pkg not in missing_packages:
             missing_packages.append(pkg)
 
@@ -326,7 +327,7 @@ def run_diagnostics(
         {
             "name": "python3-gi + Gtk 3.0",
             "package": "python3-gi gir1.2-gtk-3.0",
-            "role": "Interfejs graficzny GTK3 dla XFCE",
+            "role": t("probe.tool_gtk3"),
             "present": gtk3_ok,
         }
     )
@@ -405,8 +406,9 @@ def run_diagnostics(
             f"sudo rm -f {e.helper_path} {e.policy_path} /etc/sudoers.d/wg-gui\n"
             "sudo rm -rf /var/lib/wg-gui /run/wg-gui\n"
             "sudo groupdel wg-split 2>/dev/null || true\n"
-            'rm -f ~/.local/share/applications/wg-gui.desktop "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/wg-gui.desktop"\n'
-            "# Oryginalne konfiguracje sprzed zarzadzania znajduja sie w /etc/wireguard/*.conf.VPNbak0"
+            'rm -f ~/.local/share/applications/toxicvpn.desktop ~/.local/share/applications/wg-gui.desktop '
+            '"$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/toxicvpn.desktop" '
+            '"$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/wg-gui.desktop"'
         ),
     }
 

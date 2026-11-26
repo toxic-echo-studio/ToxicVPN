@@ -8,6 +8,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from core import i18n
 from ui import helpers
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -15,6 +16,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 class TestUiHelpers(unittest.TestCase):
     """Testuje czysta logike prezentacyjna w ui/helpers.py (bez gi)."""
+
+    def setUp(self) -> None:
+        self._prev_lang = i18n.get_language()
+        i18n.set_language("pl")
+
+    def tearDown(self) -> None:
+        i18n.set_language(self._prev_lang)
 
     def test_format_bytes_and_rate(self) -> None:
         self.assertEqual(helpers.format_bytes(0), "0 B")
@@ -84,6 +92,10 @@ class TestAssetsAndUiCompilation(unittest.TestCase):
     """Weryfikuje zasoby wizualne, kompilacje UI oraz opcjonalny import GTK3."""
 
     def test_svg_xml_and_css_selectors(self) -> None:
+        logo_png = PROJECT_ROOT / "assets" / "toxicvpn-logo.png"
+        self.assertTrue(logo_png.is_file())
+        self.assertTrue(logo_png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
         svg_path = PROJECT_ROOT / "assets" / "wg-gui.svg"
         tree = ET.parse(str(svg_path))
         root = tree.getroot()
@@ -148,8 +160,8 @@ class TestAssetsAndUiCompilation(unittest.TestCase):
             f"{str(PROJECT_ROOT / 'wg-gui.py')!r}); "
             "entry = importlib.util.module_from_spec(spec); spec.loader.exec_module(entry); "
             "entry._load_gtk3(); "
-            "from ui import helpers, backup_dialog, diagnostics_view, profile_editor, split_tunnel_view, main_window; "
-            "assert hasattr(main_window, 'MainWindow')"
+            "from ui import helpers, about_dialog, backup_dialog, diagnostics_view, profile_editor, split_tunnel_view, main_window; "
+            "assert hasattr(main_window, 'MainWindow') and hasattr(about_dialog, 'AboutDialog')"
         )
         res = subprocess.run(
             [str(sys_py), "-W", "error::Warning", "-c", smoke_code],

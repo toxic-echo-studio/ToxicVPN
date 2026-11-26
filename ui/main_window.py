@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import sys
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -13,7 +15,9 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import GLib, Gtk
 
 from core import desktop_gen, system_probe
+from core.i18n import load_language_pref, save_language_pref, t, translate_error
 from core.runner import HelperRunner, RunnerResult
+from ui.about_dialog import AboutDialog
 from ui.diagnostics_view import DiagnosticsView
 from ui.helpers import (
     compute_action_state,
@@ -30,7 +34,7 @@ class MainWindow(Gtk.ApplicationWindow):
     """Bezstanowe okno glowne wg-gui z karta statusu, banerem alarmowym i 4 zakladkami."""
 
     def __init__(self, app: Gtk.Application, app_dir: Path) -> None:
-        super().__init__(application=app, title="wg-gui - WireGuard Manager")
+        super().__init__(application=app, title=t("app.window_title"))
         self.set_default_size(940, 720)
         self.app_dir = app_dir
         self.runner = HelperRunner()
@@ -44,6 +48,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._active_profile: Optional[str] = None
         self._last_rx_tx: dict[str, tuple[int, int, float]] = {}
         self._combo_guard = False
+        self._lang_guard = False
 
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add(outer)
@@ -56,7 +61,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.helper_banner_lbl.set_xalign(0.0)
         self.helper_banner_lbl.set_line_wrap(True)
         helper_banner.pack_start(self.helper_banner_lbl, True, True, 0)
-        btn_open_diag = Gtk.Button(label="Otwórz Diagnostykę i Bootstrap")
+        btn_open_diag = Gtk.Button(label=t("main.banner_open_diag"))
         btn_open_diag.get_style_context().add_class("btn-subtle")
         btn_open_diag.connect("clicked", lambda _b: self.notebook.set_current_page(3))
         helper_banner.pack_end(btn_open_diag, False, False, 0)
@@ -67,25 +72,38 @@ class MainWindow(Gtk.ApplicationWindow):
         self.alarm_revealer = Gtk.Revealer()
         alarm_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         alarm_box.get_style_context().add_class("alarm-banner")
-        alarm_lbl = Gtk.Label(
-            label="ALARM: Aktywny tunel WireGuard bez tabeli zapory table inet wg_gui (utrata Kill Switcha)!"
-        )
+        alarm_lbl = Gtk.Label(label=t("main.alarm_nft_loss"))
         alarm_lbl.set_xalign(0.0)
         alarm_lbl.set_line_wrap(True)
         alarm_box.pack_start(alarm_lbl, True, True, 0)
-        self.btn_alarm_reapply = Gtk.Button(label="Przywróć reguły (reapply)")
+        self.btn_alarm_reapply = Gtk.Button(label=t("main.alarm_reapply"))
         self.btn_alarm_reapply.get_style_context().add_class("btn-subtle")
         self.btn_alarm_reapply.connect("clicked", lambda _b: self._on_reapply_clicked())
         alarm_box.pack_end(self.btn_alarm_reapply, False, False, 0)
         self.alarm_revealer.add(alarm_box)
         outer.pack_start(self.alarm_revealer, False, False, 0)
 
+        # Baner restartu po zmianie jezyka
+        self.restart_revealer = Gtk.Revealer()
+        restart_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        restart_box.get_style_context().add_class("warning-box")
+        restart_lbl = Gtk.Label(label=t("main.restart_banner"))
+        restart_lbl.set_xalign(0.0)
+        restart_lbl.set_line_wrap(True)
+        restart_box.pack_start(restart_lbl, True, True, 0)
+        btn_restart = Gtk.Button(label=t("main.restart_now"))
+        btn_restart.get_style_context().add_class("btn-primary")
+        btn_restart.connect("clicked", lambda _b: self._restart_application())
+        restart_box.pack_end(btn_restart, False, False, 0)
+        self.restart_revealer.add(restart_box)
+        outer.pack_start(self.restart_revealer, False, False, 0)
+
         # Gorna karta statusu
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         card.get_style_context().add_class("status-card")
 
         row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        row1.pack_start(Gtk.Label(label="Profil:"), False, False, 0)
+        row1.pack_start(Gtk.Label(label=t("main.profile_label")), False, False, 0)
         self.profile_combo = Gtk.ComboBoxText()
         self.profile_combo.set_size_request(210, -1)
         self.profile_combo.connect("changed", self._on_profile_selected)
@@ -96,15 +114,15 @@ class MainWindow(Gtk.ApplicationWindow):
         self.kind_badge.get_style_context().add_class("flag-badge-off")
         row1.pack_start(self.kind_badge, False, False, 0)
 
-        self.status_pill = Gtk.Label(label="ROZŁĄCZONO")
+        self.status_pill = Gtk.Label(label=t("main.status_disconnected"))
         self.status_pill.get_style_context().add_class("pill-disconnected")
         row1.pack_start(self.status_pill, False, False, 6)
 
         self.spinner = Gtk.Spinner()
         row1.pack_start(self.spinner, False, False, 0)
 
-        self.btn_menu = Gtk.MenuButton(label="Menu ▾")
-        self.btn_menu.set_tooltip_text("Skróty aplikacji (Menu XFCE / Pulpit)")
+        self.btn_menu = Gtk.MenuButton(label=t("main.menu_btn"))
+        self.btn_menu.set_tooltip_text(t("main.menu_tooltip"))
         self.btn_menu.get_style_context().add_class("btn-subtle")
         self._menu_popover = Gtk.Popover()
         pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -113,42 +131,73 @@ class MainWindow(Gtk.ApplicationWindow):
         pop_box.set_margin_top(10)
         pop_box.set_margin_bottom(10)
 
-        self._menu_status_lbl = Gtk.Label(label="Menu XFCE: sprawdzanie...")
+        self._menu_status_lbl = Gtk.Label(label=t("main.menu_checking"))
         self._menu_status_lbl.set_xalign(0.0)
         self._menu_status_lbl.get_style_context().add_class("dim-label")
         pop_box.pack_start(self._menu_status_lbl, False, False, 0)
 
-        self._btn_menu_shortcut = Gtk.Button(label="Dodaj do menu XFCE")
+        self._btn_menu_shortcut = Gtk.Button(label=t("main.menu_add"))
         self._btn_menu_shortcut.get_style_context().add_class("btn-subtle")
         self._btn_menu_shortcut.connect("clicked", lambda _b: self._on_toggle_menu_shortcut())
         pop_box.pack_start(self._btn_menu_shortcut, False, False, 0)
 
-        self._desktop_status_lbl = Gtk.Label(label="Pulpit: sprawdzanie...")
+        self._desktop_status_lbl = Gtk.Label(label=t("main.desktop_checking"))
         self._desktop_status_lbl.set_xalign(0.0)
         self._desktop_status_lbl.get_style_context().add_class("dim-label")
         pop_box.pack_start(self._desktop_status_lbl, False, False, 4)
 
-        self._btn_desktop_shortcut = Gtk.Button(label="Dodaj ikonę na pulpit")
+        self._btn_desktop_shortcut = Gtk.Button(label=t("main.desktop_add"))
         self._btn_desktop_shortcut.get_style_context().add_class("btn-subtle")
         self._btn_desktop_shortcut.connect("clicked", lambda _b: self._on_toggle_desktop_shortcut())
         pop_box.pack_start(self._btn_desktop_shortcut, False, False, 0)
+
+        pop_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+
+        lang_hdr = Gtk.Label(label=t("main.lang_section"))
+        lang_hdr.set_xalign(0.0)
+        lang_hdr.get_style_context().add_class("dim-label")
+        pop_box.pack_start(lang_hdr, False, False, 0)
+
+        current_pref = load_language_pref()
+        rb_auto = Gtk.RadioButton.new_with_label_from_widget(None, t("main.lang_auto"))
+        rb_pl = Gtk.RadioButton.new_with_label_from_widget(rb_auto, t("main.lang_pl"))
+        rb_en = Gtk.RadioButton.new_with_label_from_widget(rb_auto, t("main.lang_en"))
+        self._lang_guard = True
+        if current_pref == "pl":
+            rb_pl.set_active(True)
+        elif current_pref == "en":
+            rb_en.set_active(True)
+        else:
+            rb_auto.set_active(True)
+        self._lang_guard = False
+
+        for rb, pref_val in ((rb_auto, "auto"), (rb_pl, "pl"), (rb_en, "en")):
+            rb.connect("toggled", self._on_language_toggled, pref_val)
+            pop_box.pack_start(rb, False, False, 0)
+
+        pop_box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+
+        btn_about = Gtk.Button(label=t("main.about_btn"))
+        btn_about.get_style_context().add_class("btn-subtle")
+        btn_about.connect("clicked", lambda _b: self._on_about_clicked())
+        pop_box.pack_start(btn_about, False, False, 0)
 
         pop_box.show_all()
         self._menu_popover.add(pop_box)
         self.btn_menu.set_popover(self._menu_popover)
         row1.pack_end(self.btn_menu, False, False, 0)
 
-        self.btn_check_root = Gtk.Button(label="Sprawdź status (root)")
+        self.btn_check_root = Gtk.Button(label=t("main.check_root_btn"))
         self.btn_check_root.get_style_context().add_class("btn-subtle")
         self.btn_check_root.connect("clicked", lambda _b: self._on_check_status_root())
         row1.pack_end(self.btn_check_root, False, False, 0)
 
-        self.btn_reapply = Gtk.Button(label="Odśwież reguły (reapply)")
+        self.btn_reapply = Gtk.Button(label=t("main.reapply_btn"))
         self.btn_reapply.get_style_context().add_class("btn-subtle")
         self.btn_reapply.connect("clicked", lambda _b: self._on_reapply_clicked())
         row1.pack_end(self.btn_reapply, False, False, 0)
 
-        self.btn_main_action = Gtk.Button(label="Włącz VPN")
+        self.btn_main_action = Gtk.Button(label=t("action.turn_on"))
         self.btn_main_action.get_style_context().add_class("btn-primary")
         self.btn_main_action.connect("clicked", lambda _b: self._on_main_action())
         row1.pack_end(self.btn_main_action, False, False, 0)
@@ -156,7 +205,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
         # Wiersz telemetrii i flag nftables
         row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.telemetry_lbl = Gtk.Label(label="RX: 0 B (0 B/s) | TX: 0 B (0 B/s)")
+        self.telemetry_lbl = Gtk.Label(label=t("main.telemetry_idle"))
         self.telemetry_lbl.set_xalign(0.0)
         row2.pack_start(self.telemetry_lbl, True, True, 0)
 
@@ -165,15 +214,15 @@ class MainWindow(Gtk.ApplicationWindow):
         card.pack_start(row2, False, False, 0)
 
         # Expander ze szczegolami (ZERO PrivateKey)
-        self.details_expander = Gtk.Expander(label="Szczegóły połączenia")
-        self.details_lbl = Gtk.Label(label="Brak aktywnych danych z wg show dump (kliknij 'Sprawdź status (root)').")
+        self.details_expander = Gtk.Expander(label=t("main.details_expander"))
+        self.details_lbl = Gtk.Label(label=t("main.details_empty"))
         self.details_lbl.set_xalign(0.0)
         self.details_lbl.set_line_wrap(True)
         self.details_lbl.get_style_context().add_class("dim-label")
         self.details_expander.add(self.details_lbl)
         card.pack_start(self.details_expander, False, False, 0)
 
-        self.notice_lbl = Gtk.Label(label="Gotowe.")
+        self.notice_lbl = Gtk.Label(label=t("main.ready"))
         self.notice_lbl.set_xalign(0.0)
         self.notice_lbl.get_style_context().add_class("dim-label")
         card.pack_start(self.notice_lbl, False, False, 0)
@@ -214,10 +263,10 @@ class MainWindow(Gtk.ApplicationWindow):
             on_shortcuts_changed=self.refresh_shortcut_menu,
         )
 
-        self.notebook.append_page(self.settings_view, Gtk.Label(label="Ustawienia profilu"))
-        self.notebook.append_page(self.split_view, Gtk.Label(label="Split Tunneling"))
-        self.notebook.append_page(self.raw_view, Gtk.Label(label="Edytor Raw .conf"))
-        self.notebook.append_page(self.diag_view, Gtk.Label(label="Diagnostyka i instalacja"))
+        self.notebook.append_page(self.settings_view, Gtk.Label(label=t("main.tab_settings")))
+        self.notebook.append_page(self.split_view, Gtk.Label(label=t("main.tab_split")))
+        self.notebook.append_page(self.raw_view, Gtk.Label(label=t("main.tab_raw")))
+        self.notebook.append_page(self.diag_view, Gtk.Label(label=t("main.tab_diag")))
         outer.pack_start(self.notebook, True, True, 0)
 
         self.connect("destroy", self._on_destroy)
@@ -226,33 +275,53 @@ class MainWindow(Gtk.ApplicationWindow):
         self._poll_timer_id = GLib.timeout_add_seconds(2, self._on_poll_tick)
         self.show_all()
 
+    def _on_language_toggled(self, rb: Gtk.RadioButton, pref: str) -> None:
+        if self._lang_guard or not rb.get_active():
+            return
+        try:
+            save_language_pref(pref)
+            self.restart_revealer.set_reveal_child(True)
+            self._set_notice(t("main.lang_saved_notice", lang=pref))
+        except OSError as exc:
+            self._set_notice(t("main.lang_save_error", error=exc))
+
+    def _restart_application(self) -> None:
+        entry = str(self.app_dir / "wg-gui.py")
+        os.execv(sys.executable, [sys.executable, entry])
+
+    def _on_about_clicked(self) -> None:
+        self._menu_popover.popdown()
+        dlg = AboutDialog(self, self.app_dir)
+        dlg.run()
+        dlg.destroy()
+
     def refresh_shortcut_menu(self) -> None:
         st = desktop_gen.get_app_shortcut_status()
         if st["menu_installed"]:
-            self._menu_status_lbl.set_text("Menu XFCE: zainstalowany")
-            self._btn_menu_shortcut.set_label("Usuń z menu XFCE")
+            self._menu_status_lbl.set_text(t("main.menu_installed"))
+            self._btn_menu_shortcut.set_label(t("main.menu_remove"))
         else:
-            self._menu_status_lbl.set_text("Menu XFCE: brak skrótu")
-            self._btn_menu_shortcut.set_label("Dodaj do menu XFCE")
+            self._menu_status_lbl.set_text(t("main.menu_missing"))
+            self._btn_menu_shortcut.set_label(t("main.menu_add"))
 
         if st["desktop_installed"]:
-            self._desktop_status_lbl.set_text("Pulpit: ikona zainstalowana")
-            self._btn_desktop_shortcut.set_label("Usuń ikonę z pulpitu")
+            self._desktop_status_lbl.set_text(t("main.desktop_installed"))
+            self._btn_desktop_shortcut.set_label(t("main.desktop_remove"))
         else:
-            self._desktop_status_lbl.set_text("Pulpit: brak ikony")
-            self._btn_desktop_shortcut.set_label("Dodaj ikonę na pulpit")
+            self._desktop_status_lbl.set_text(t("main.desktop_missing"))
+            self._btn_desktop_shortcut.set_label(t("main.desktop_add"))
 
     def _on_toggle_menu_shortcut(self) -> None:
         st = desktop_gen.get_app_shortcut_status()
         try:
             if st["menu_installed"]:
                 desktop_gen.remove_app_menu_shortcut()
-                self._set_notice(f"Usunięto skrót z menu XFCE: {st['menu_path']}")
+                self._set_notice(t("main.shortcut_menu_removed", path=st["menu_path"]))
             else:
                 path = desktop_gen.install_app_menu_shortcut(self.app_dir)
-                self._set_notice(f"Dodano skrót do menu XFCE: {path}")
+                self._set_notice(t("main.shortcut_menu_added", path=path))
         except OSError as exc:
-            self._set_notice(f"Błąd obsługi skrótu menu XFCE: {exc}")
+            self._set_notice(t("main.shortcut_menu_error", error=exc))
         self.refresh_shortcut_menu()
         self.diag_view.refresh_shortcuts()
 
@@ -261,12 +330,12 @@ class MainWindow(Gtk.ApplicationWindow):
         try:
             if st["desktop_installed"]:
                 desktop_gen.remove_app_desktop_shortcut()
-                self._set_notice(f"Usunięto ikonę z pulpitu: {st['desktop_path']}")
+                self._set_notice(t("main.shortcut_desktop_removed", path=st["desktop_path"]))
             else:
                 path = desktop_gen.install_app_desktop_shortcut(self.app_dir)
-                self._set_notice(f"Dodano ikonę na pulpit: {path}")
+                self._set_notice(t("main.shortcut_desktop_added", path=path))
         except OSError as exc:
-            self._set_notice(f"Błąd obsługi ikony pulpitu: {exc}")
+            self._set_notice(t("main.shortcut_desktop_error", error=exc))
         self.refresh_shortcut_menu()
         self.diag_view.refresh_shortcuts()
 
@@ -290,7 +359,7 @@ class MainWindow(Gtk.ApplicationWindow):
         res = system_probe.check_helper_version()
         self._helper_status = str(res["status"])
         if self._helper_status != "ok":
-            self.helper_banner_lbl.set_text(f"Uwaga: {res['message']} Przejdź do Diagnostyki, aby wykonać Bootstrap.")
+            self.helper_banner_lbl.set_text(t("main.helper_banner_warn", message=res["message"]))
             self.helper_revealer.set_reveal_child(True)
         else:
             self.helper_revealer.set_reveal_child(False)
@@ -333,7 +402,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
         if meta:
             kind = str(meta.get("profile_kind", "custom"))
-            self.kind_badge.set_text("full-tunnel" if kind == "full_tunnel" else "niestandardowy")
+            self.kind_badge.set_text(t("main.kind_full_tunnel") if kind == "full_tunnel" else t("main.kind_custom"))
             self.kind_badge.set_visible(True)
         else:
             self.kind_badge.set_text("")
@@ -377,14 +446,20 @@ class MainWindow(Gtk.ApplicationWindow):
                 tx_rate = max(0.0, (tx - ptx) / dt)
             self._last_rx_tx[cur["name"]] = (rx, tx, now)
             self.telemetry_lbl.set_text(
-                f"Interfejs: {cur['name']} | RX: {format_bytes(rx)} ({format_rate(rx_rate)}) | "
-                f"TX: {format_bytes(tx)} ({format_rate(tx_rate)})"
+                t(
+                    "main.telemetry_active",
+                    iface=cur["name"],
+                    rx=format_bytes(rx),
+                    rx_rate=format_rate(rx_rate),
+                    tx=format_bytes(tx),
+                    tx_rate=format_rate(tx_rate),
+                )
             )
-            self._set_status_pill("POŁĄCZONO", "pill-connected")
+            self._set_status_pill(t("main.status_connected"), "pill-connected")
         else:
             self._active_profile = None
-            self.telemetry_lbl.set_text("RX: 0 B (0 B/s) | TX: 0 B (0 B/s)")
-            self._set_status_pill("ROZŁĄCZONO", "pill-disconnected")
+            self.telemetry_lbl.set_text(t("main.telemetry_idle"))
+            self._set_status_pill(t("main.status_disconnected"), "pill-disconnected")
 
         self._refresh_action_buttons()
 
@@ -432,7 +507,9 @@ class MainWindow(Gtk.ApplicationWindow):
         if not res.ok:
             if interactive:
                 self._set_notice(
-                    "Anulowano uwierzytelnienie Polkit." if res.cancelled else f"Błąd statusu: {res.message}"
+                    t("common.polkit_cancelled")
+                    if res.cancelled
+                    else t("main.status_error", message=translate_error(res.error_code, res.message))
                 )
             return
 
@@ -440,7 +517,7 @@ class MainWindow(Gtk.ApplicationWindow):
         loss = bool(data.get("nft_rule_loss_detected", False))
         self.alarm_revealer.set_reveal_child(loss)
         if loss:
-            self._set_status_pill("UTRATA REGUŁ", "pill-danger")
+            self._set_status_pill(t("main.status_rule_loss"), "pill-danger")
         self._update_flag_badges(data.get("nft_meta"))
 
         detail = data.get("profile_detail") or {}
@@ -449,16 +526,20 @@ class MainWindow(Gtk.ApplicationWindow):
             peer = wg_stats["peers"][0]
             hs = format_handshake_age(int(peer.get("latest_handshake", 0)))
             self.details_lbl.set_text(
-                f"Endpoint: {peer.get('endpoint') or '-'} | Handshake: {hs} | "
-                f"Public Key: {peer.get('public_key', '-')}"
+                t(
+                    "main.details_peer",
+                    endpoint=peer.get("endpoint") or "-",
+                    handshake=hs,
+                    pubkey=peer.get("public_key", "-"),
+                )
             )
         elif self._active_profile:
-            self.details_lbl.set_text(f"Aktywny interfejs: {self._active_profile}")
+            self.details_lbl.set_text(t("main.details_active_iface", iface=self._active_profile))
         else:
-            self.details_lbl.set_text("Tunel nieaktywny.")
+            self.details_lbl.set_text(t("main.details_inactive"))
 
     def _on_check_status_root(self) -> None:
-        self._set_notice("Sprawdzanie pełnego statusu z uprawnieniami administratora...")
+        self._set_notice(t("main.checking_root_status"))
         self._poll_status_async(allow_pkexec=True)
 
     def _on_main_action(self) -> None:
@@ -468,7 +549,7 @@ class MainWindow(Gtk.ApplicationWindow):
         if not action or not prof:
             return
         self._set_busy(True)
-        self._set_notice(f"Wykonywanie '{action} {prof}'...")
+        self._set_notice(t("main.executing_action", action=action, profile=prof))
         self.runner.run_helper_async(
             action,
             [prof],
@@ -483,7 +564,7 @@ class MainWindow(Gtk.ApplicationWindow):
         if not prof:
             return
         self._set_busy(True)
-        self._set_notice(f"Odświeżanie reguł nftables i routingu dla '{prof}'...")
+        self._set_notice(t("main.reapplying_rules", profile=prof))
         self.runner.run_helper_async(
             "reapply",
             [prof],
@@ -496,10 +577,12 @@ class MainWindow(Gtk.ApplicationWindow):
     def _on_action_done(self, res: RunnerResult) -> None:
         self._set_busy(False)
         if res.ok:
-            self._set_notice(f"Polecenie '{res.command}' zakończone pomyślnie.")
+            self._set_notice(t("main.action_ok", command=res.command))
         elif res.cancelled:
-            self._set_notice("Anulowano uwierzytelnienie Polkit.")
+            self._set_notice(t("common.polkit_cancelled"))
         else:
-            self._set_notice(f"Błąd '{res.command}' ({res.error_code}): {res.message}")
+            self._set_notice(
+                t("main.action_error", command=res.command, code=res.error_code, message=translate_error(res.error_code, res.message))
+            )
         self._refresh_nonroot_telemetry()
         self._poll_status_async(allow_pkexec=False)

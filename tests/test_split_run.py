@@ -35,6 +35,10 @@ class TestSplitRun(unittest.TestCase):
 
     def setUp(self) -> None:
         self.mod = load_split_run_module()
+        from core import i18n
+
+        self._prev_lang = i18n.get_language()
+        i18n.set_language("pl")
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.profiles_dir = self.root / "var/lib/wg-gui/profiles"
@@ -62,6 +66,9 @@ class TestSplitRun(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
+        from core import i18n
+
+        i18n.set_language(self._prev_lang)
         self.tmp.cleanup()
 
     def _fake_grp(self, name: str) -> Any:

@@ -1,6 +1,6 @@
-# wg-gui - Konfigurator i Monitor WireGuard dla Debian 13 (trixie) / XFCE
+# ToxicVPN (`wg-gui`) - Konfigurator i Monitor WireGuard dla Debian 13 (trixie) / XFCE
 
-`wg-gui` to bezstanowa aplikacja desktopowa (Python 3 + GTK 3) zarządzająca natywnymi mechanizmami sieciowymi Linuksa: `wg-quick`, `systemd` (`wg-quick@<profil>.service`), `nftables` (`table inet wg_gui`) oraz policy routingiem (`ip rule` / tablica `51825`).
+**ToxicVPN** (by **Toxic Echo studio**, <https://toxic-echo.studio>) to bezstanowa aplikacja desktopowa (Python 3 + GTK 3, interfejs PL / EN z wyborem `Auto / Polski / English` w `Menu ▾`) zarządzająca natywnymi mechanizmami sieciowymi Linuksa: `wg-quick`, `systemd` (`wg-quick@<profil>.service`), `nftables` (`table inet wg_gui`) oraz policy routingiem (`ip rule` / tablica `51825`).
 
 ## 1. Filozofia i uczciwe granice modelu zagrożeń
 
@@ -97,7 +97,9 @@ sudo rm -rf /var/lib/wg-gui /run/wg-gui
 sudo groupdel wg-split 2>/dev/null || true
 
 # 2. Opcjonalne usunięcie skrótów aplikacji użytkownika (Menu XFCE i Pulpit)
-rm -f ~/.local/share/applications/wg-gui.desktop "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/wg-gui.desktop"
+rm -f ~/.local/share/applications/toxicvpn.desktop ~/.local/share/applications/wg-gui.desktop \
+  "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/toxicvpn.desktop" \
+  "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/wg-gui.desktop"
 
 # 3. Oryginalne pliki sprzed adopcji/importu znajdują się w /etc/wireguard/*.conf.VPNbak0
 ```

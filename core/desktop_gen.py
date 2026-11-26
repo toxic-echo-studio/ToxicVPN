@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from core.constants import VALID_SPLIT_MODES
+from core.i18n import t
 
 DEFAULT_APPLICATIONS_DIR = Path.home() / ".local" / "share" / "applications"
 DESKTOP_PREFIX = "wg-split-"
@@ -87,7 +88,7 @@ def build_desktop_entry(
     exec_line = " ".join(exec_parts)
 
     mode_label = "VPN only" if split_mode == "only_in_tunnel" else "VPN bypass"
-    desc = comment or f"Uruchom {app_name} przez wg-split-run ({mode_label})"
+    desc = comment or t("desktop.split_comment", app_name=app_name, mode_label=mode_label)
 
     content = "\n".join(
         [
@@ -178,9 +179,10 @@ def remove_desktop_entry(slug: str, applications_dir: Path = DEFAULT_APPLICATION
 
 
 # ==============================================================================
-# Skroty samej aplikacji wg-gui (Menu XFCE + Pulpit)
+# Skroty samej aplikacji ToxicVPN (Menu XFCE + Pulpit)
 # ==============================================================================
-APP_DESKTOP_FILENAME = "wg-gui.desktop"
+APP_DESKTOP_FILENAME = "toxicvpn.desktop"
+LEGACY_APP_DESKTOP_FILENAME = "wg-gui.desktop"
 
 
 def _default_cmd_runner(argv: list[str]) -> tuple[int, str, str]:
@@ -231,24 +233,28 @@ def resolve_desktop_dir(
 
 
 def build_app_desktop_entry(app_dir: Path, python_bin: str = "/usr/bin/python3") -> str:
-    """Generuje poprawny plik .desktop dla aplikacji wg-gui."""
+    """Generuje poprawny plik .desktop dla aplikacji ToxicVPN."""
     entry_script = str(app_dir / "wg-gui.py")
-    icon_path = str(app_dir / "assets" / "wg-gui.svg")
+    png_icon = app_dir / "assets" / "toxicvpn-logo.png"
+    svg_icon = app_dir / "assets" / "wg-gui.svg"
+    icon_path = str(png_icon if png_icon.is_file() else svg_icon)
     exec_line = f"{escape_desktop_exec_arg(python_bin)} {escape_desktop_exec_arg(entry_script)}"
     return "\n".join(
         [
             "[Desktop Entry]",
             "Type=Application",
             "Version=1.0",
-            "Name=wg-gui",
-            "GenericName=Menedżer WireGuard",
-            "Comment=Bezstanowy konfigurator i monitor WireGuard dla XFCE",
+            "Name=ToxicVPN",
+            "GenericName=WireGuard Manager",
+            "GenericName[pl]=Menedżer WireGuard",
+            "Comment=Stateless WireGuard configurator and monitor for XFCE",
+            "Comment[pl]=Bezstanowy konfigurator i monitor WireGuard dla XFCE",
             f"Exec={exec_line}",
             f"Icon={icon_path}",
             "Terminal=false",
             "Categories=Network;System;Security;",
             "StartupNotify=true",
-            "StartupWMClass=wg-gui.py",
+            "StartupWMClass=toxicvpn",
             "",
         ]
     )
@@ -284,12 +290,15 @@ def install_app_menu_shortcut(
     applications_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> Path:
-    """Tworzy ~/.local/share/applications/wg-gui.desktop (0644) i odswieza baze menu."""
+    """Tworzy ~/.local/share/applications/toxicvpn.desktop (0644) i odswieza baze menu."""
     home = home_dir or Path.home()
     apps_dir = applications_dir or (home / ".local" / "share" / "applications")
     run = cmd_runner or _default_cmd_runner
 
     apps_dir.mkdir(parents=True, exist_ok=True)
+    legacy = apps_dir / LEGACY_APP_DESKTOP_FILENAME
+    if legacy.is_file():
+        legacy.unlink()
     target = apps_dir / APP_DESKTOP_FILENAME
     target.write_text(build_app_desktop_entry(app_dir, python_bin=python_bin), encoding="utf-8")
     os.chmod(target, 0o644)
@@ -303,17 +312,20 @@ def remove_app_menu_shortcut(
     applications_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> bool:
-    """Usuwa ~/.local/share/applications/wg-gui.desktop i odswieza baze menu."""
+    """Usuwa ~/.local/share/applications/toxicvpn.desktop (oraz legacy) i odswieza baze menu."""
     home = home_dir or Path.home()
     apps_dir = applications_dir or (home / ".local" / "share" / "applications")
     run = cmd_runner or _default_cmd_runner
 
-    target = apps_dir / APP_DESKTOP_FILENAME
-    if target.is_file():
-        target.unlink()
+    removed = False
+    for fname in (APP_DESKTOP_FILENAME, LEGACY_APP_DESKTOP_FILENAME):
+        target = apps_dir / fname
+        if target.is_file():
+            target.unlink()
+            removed = True
+    if removed:
         run(["update-desktop-database", str(apps_dir)])
-        return True
-    return False
+    return removed
 
 
 def install_app_desktop_shortcut(
@@ -324,7 +336,7 @@ def install_app_desktop_shortcut(
     desktop_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> Path:
-    """Tworzy <desktop_dir>/wg-gui.desktop (0755) i ustawia sume zaufania XFCE."""
+    """Tworzy <desktop_dir>/toxicvpn.desktop (0755) i ustawia sume zaufania XFCE."""
     home = home_dir or Path.home()
     run = cmd_runner or _default_cmd_runner
     target_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=run)
@@ -332,6 +344,9 @@ def install_app_desktop_shortcut(
     if not target_dir.is_dir():
         raise FileNotFoundError(f"Katalog pulpitu nie istnieje: {target_dir}")
 
+    legacy = target_dir / LEGACY_APP_DESKTOP_FILENAME
+    if legacy.is_file():
+        legacy.unlink()
     content = build_app_desktop_entry(app_dir, python_bin=python_bin)
     target = target_dir / APP_DESKTOP_FILENAME
     target.write_text(content, encoding="utf-8")
@@ -348,13 +363,15 @@ def remove_app_desktop_shortcut(
     desktop_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> bool:
-    """Usuwa <desktop_dir>/wg-gui.desktop."""
+    """Usuwa <desktop_dir>/toxicvpn.desktop (oraz legacy)."""
     home = home_dir or Path.home()
     run = cmd_runner or _default_cmd_runner
     target_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=run)
 
-    target = target_dir / APP_DESKTOP_FILENAME
-    if target.is_file():
-        target.unlink()
-        return True
-    return False
+    removed = False
+    for fname in (APP_DESKTOP_FILENAME, LEGACY_APP_DESKTOP_FILENAME):
+        target = target_dir / fname
+        if target.is_file():
+            target.unlink()
+            removed = True
+    return removed

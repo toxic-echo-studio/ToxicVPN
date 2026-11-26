@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any, Optional
 
+from core.i18n import t
+
 
 def format_bytes(num_bytes: int) -> str:
     """Formatuje liczbe bajtow na czytelna jednostke binarna (B, KiB, MiB, GiB, TiB)."""
@@ -37,23 +39,23 @@ def format_rate(bytes_per_sec: float) -> str:
 def format_handshake_age(epoch_ts: int, now_ts: Optional[float] = None) -> str:
     """Formatuje wiek ostatniego handshake WireGuard."""
     if not epoch_ts or epoch_ts <= 0:
-        return "Brak handshake"
+        return t("helpers.no_handshake")
     ref = time.time() if now_ts is None else float(now_ts)
     delta = max(0, int(ref - epoch_ts))
     if delta < 60:
-        return f"{delta} s temu"
+        return t("helpers.seconds_ago", seconds=delta)
     if delta < 3600:
-        return f"{delta // 60} min temu"
+        return t("helpers.minutes_ago", minutes=delta // 60)
     hours = delta // 3600
     mins = (delta % 3600) // 60
-    return f"{hours} godz. {mins} min temu"
+    return t("helpers.hours_minutes_ago", hours=hours, minutes=mins)
 
 
 def kill_switch_label(split_mode: str) -> str:
     """Zwraca dynamiczna etykiete przelacznika Kill Switch zaleznie od split_mode."""
     if split_mode == "only_in_tunnel":
-        return "Strict Split (blokuje wyciek aplikacji wg-split poza tunel)"
-    return "Sesyjny Kill Switch (blokuje wyciek ruchu tunelowanego)"
+        return t("helpers.ks_strict_split")
+    return t("helpers.ks_session")
 
 
 def compute_action_state(
@@ -69,7 +71,7 @@ def compute_action_state(
     if not selected_profile:
         return {
             "action": None,
-            "button_label": "Włącz VPN",
+            "button_label": t("action.turn_on"),
             "can_execute": False,
             "can_modify": can_modify,
         }
@@ -77,7 +79,7 @@ def compute_action_state(
     if active_profile is None:
         return {
             "action": "up",
-            "button_label": "Włącz VPN",
+            "button_label": t("action.turn_on"),
             "can_execute": can_modify,
             "can_modify": can_modify,
         }
@@ -85,14 +87,14 @@ def compute_action_state(
     if active_profile == selected_profile:
         return {
             "action": "down",
-            "button_label": "Wyłącz VPN",
+            "button_label": t("action.turn_off"),
             "can_execute": can_modify,
             "can_modify": can_modify,
         }
 
     return {
         "action": "switch",
-        "button_label": "Przełącz profil",
+        "button_label": t("action.switch_profile"),
         "can_execute": can_modify,
         "can_modify": can_modify,
     }
@@ -102,10 +104,10 @@ def format_nft_flags(nft_meta: Optional[dict[str, Any]]) -> list[tuple[str, bool
     """Buduje liste pigułek flag odczytanych z komentarza tabeli nftables."""
     if not nft_meta:
         return [
-            ("KS: ?", False),
-            ("IPv6: ?", False),
-            ("LAN: ?", False),
-            ("Split: ?", False),
+            (t("helpers.flags_ks", state="?"), False),
+            (t("helpers.flags_ipv6", state="?"), False),
+            (t("helpers.flags_lan", state="?"), False),
+            (t("helpers.flags_split", mode="?"), False),
         ]
     ks_on = bool(nft_meta.get("kill_switch", False))
     ipv6_on = bool(nft_meta.get("block_ipv6", False))
@@ -113,8 +115,8 @@ def format_nft_flags(nft_meta: Optional[dict[str, Any]]) -> list[tuple[str, bool
     mode = str(nft_meta.get("mode", "off"))
     split_on = mode in ("exclude", "only_in_tunnel", "switching")
     return [
-        (f"KS: {'ON' if ks_on else 'OFF'}", ks_on),
-        (f"IPv6: {'BLOCK' if ipv6_on else 'ALLOW'}", ipv6_on),
-        (f"LAN: {'BLOCK' if lan_on else 'ALLOW'}", lan_on),
-        (f"Split: {mode}", split_on),
+        (t("helpers.flags_ks", state=t("helpers.state_on" if ks_on else "helpers.state_off")), ks_on),
+        (t("helpers.flags_ipv6", state=t("helpers.state_block" if ipv6_on else "helpers.state_allow")), ipv6_on),
+        (t("helpers.flags_lan", state=t("helpers.state_block" if lan_on else "helpers.state_allow")), lan_on),
+        (t("helpers.flags_split", mode=mode), split_on),
     ]

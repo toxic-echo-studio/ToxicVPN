@@ -431,15 +431,22 @@ class TestCoreDesktopGen(unittest.TestCase):
             )
             self.assertEqual(resolved_ud, pulpit)
 
-            # 3. build_app_desktop_entry z escapowaniem spacji
+            # 3. build_app_desktop_entry z escapowaniem spacji (fallback SVG i preferencja PNG)
             app_dir = root / "my apps" / "wg-gui"
-            entry_text = desktop_gen.build_app_desktop_entry(app_dir)
-            self.assertIn(f'Exec=/usr/bin/python3 "{app_dir / "wg-gui.py"}"', entry_text)
-            self.assertIn(f"Icon={app_dir / 'assets' / 'wg-gui.svg'}", entry_text)
-            self.assertIn("Categories=Network;System;Security;", entry_text)
-            self.assertIn("StartupWMClass=wg-gui.py", entry_text)
+            entry_fallback = desktop_gen.build_app_desktop_entry(app_dir)
+            self.assertIn(f'Exec=/usr/bin/python3 "{app_dir / "wg-gui.py"}"', entry_fallback)
+            self.assertIn(f"Icon={app_dir / 'assets' / 'wg-gui.svg'}", entry_fallback)
+            self.assertIn("Name=ToxicVPN", entry_fallback)
+            self.assertIn("GenericName[pl]=Menedżer WireGuard", entry_fallback)
+            self.assertIn("Categories=Network;System;Security;", entry_fallback)
+            self.assertIn("StartupWMClass=toxicvpn", entry_fallback)
 
-            # 4. Instalacja, status i usuwanie Menu XFCE + Pulpit
+            (app_dir / "assets").mkdir(parents=True)
+            (app_dir / "assets" / "toxicvpn-logo.png").write_bytes(b"png")
+            entry_png = desktop_gen.build_app_desktop_entry(app_dir)
+            self.assertIn(f"Icon={app_dir / 'assets' / 'toxicvpn-logo.png'}", entry_png)
+
+            # 4. Instalacja, status, czyszczenie legacy wg-gui.desktop i usuwanie Menu XFCE + Pulpit
             calls: list[list[str]] = []
 
             def fake_run(argv: list[str]) -> tuple[int, str, str]:
@@ -448,15 +455,28 @@ class TestCoreDesktopGen(unittest.TestCase):
                     return 0, str(pulpit), ""
                 return 0, "", ""
 
+            apps_dir = home / ".local" / "share" / "applications"
+            apps_dir.mkdir(parents=True)
+            legacy_menu = apps_dir / "wg-gui.desktop"
+            legacy_menu.write_text("[Desktop Entry]\nName=wg-gui\n", encoding="utf-8")
+            legacy_desk = pulpit / "wg-gui.desktop"
+            legacy_desk.write_text("[Desktop Entry]\nName=wg-gui\n", encoding="utf-8")
+
             st0 = desktop_gen.get_app_shortcut_status(home_dir=home, cmd_runner=fake_run)
             self.assertFalse(st0["menu_installed"])
             self.assertFalse(st0["desktop_installed"])
+            self.assertTrue(st0["menu_path"].endswith("toxicvpn.desktop"))
+            self.assertTrue(st0["desktop_path"].endswith("toxicvpn.desktop"))
 
             menu_path = desktop_gen.install_app_menu_shortcut(app_dir, home_dir=home, cmd_runner=fake_run)
+            self.assertEqual(menu_path.name, "toxicvpn.desktop")
             self.assertEqual(menu_path.stat().st_mode & 0o777, 0o644)
+            self.assertFalse(legacy_menu.exists())
 
             desk_path = desktop_gen.install_app_desktop_shortcut(app_dir, home_dir=home, cmd_runner=fake_run)
+            self.assertEqual(desk_path.name, "toxicvpn.desktop")
             self.assertEqual(desk_path.stat().st_mode & 0o777, 0o755)
+            self.assertFalse(legacy_desk.exists())
 
             expected_sha = hashlib.sha256(desk_path.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
             self.assertIn(
