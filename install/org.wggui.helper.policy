@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>wg-gui</vendor>
+  <vendor_url>https://github.com/toxic-echo-studio/wg-gui</vendor_url>
+
+  <action id="org.wggui.helper.exec">
+    <description>Manage WireGuard VPN profiles and firewall rules</description>
+    <description xml:lang="pl">Zarzadzanie profilami WireGuard VPN i regulami zapory</description>
+    <message>Authentication is required to run the wg-gui privileged helper</message>
+    <message xml:lang="pl">Wymagane jest uwierzytelnienie administratora, aby uruchomic uprzywilejowany backend wg-gui</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/wg-gui-helper</annotate>
+  </action>
+</policyconfig>

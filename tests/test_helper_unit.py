@@ -1,0 +1,565 @@
+"""Testy jednostkowe funkcjonalnosci wszystkich 15 podkomend wg-gui-helper."""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import json
+import sys
+import tempfile
+import types
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Optional
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+HELPER_FILE = PROJECT_ROOT / "install" / "wg-gui-helper"
+POLICY_FILE = PROJECT_ROOT / "install" / "org.wggui.helper.policy"
+
+SAMPLE_PROTON_CONF = """# Proton VPN test profile
+[Interface]
+# Keep inline comment
+PrivateKey = TEST_PRIVATE_KEY_NEVER_LEAK_1234567890=
+Address = 10.2.0.2/32, fd00::2/128
+DNS = 10.2.0.1, 2001:db8::1
+
+[Peer]
+PublicKey = TEST_PEER_PUBLIC_KEY_ABCDEFGHIJ=
+PresharedKey = TEST_PSK_NEVER_LEAK_9876543210=
+AllowedIPs = 0.0.0.0/0, ::/0
+Endpoint = 198.51.100.10:51820
+"""
+
+SAMPLE_CUSTOM_CONF = """[Interface]
+PrivateKey = CUSTOM_PRIVATE_KEY_0000000000=
+Address = 10.10.0.2/24
+
+[Peer]
+PublicKey = PEER1_PUB=
+AllowedIPs = 10.10.0.0/24
+Endpoint = 198.51.100.20:51820
+
+[Peer]
+PublicKey = PEER2_PUB=
+AllowedIPs = 10.20.0.0/24
+Endpoint = 198.51.100.21:51820
+"""
+
+
+def load_helper_module() -> types.ModuleType:
+    """Importuje jednoplikowy skrypt install/wg-gui-helper przez SourceFileLoader."""
+    mod_name = "wg_gui_helper_mod"
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    loader = importlib.machinery.SourceFileLoader(mod_name, str(HELPER_FILE))
+    spec = importlib.util.spec_from_loader(mod_name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+class FakeRunner:
+    """Deterministyczny mock wywolan systemowych (nft, ip, systemctl, sysctl, wg, visudo)."""
+
+    def __init__(self, mod: types.ModuleType) -> None:
+        self.mod = mod
+        self.calls: list[tuple[list[str], Optional[str]]] = []
+        self.fail_on: dict[tuple[str, ...], int] = {}
+        self.nft_table_json: Optional[str] = None
+        self.wg_dump_stdout: str = (
+            "TEST_PRIVATE_KEY_NEVER_LEAK_1234567890=\tPUB_LOCAL=\t51820\t0xca6c\n"
+            "TEST_PEER_PUBLIC_KEY_ABCDEFGHIJ=\tTEST_PSK_NEVER_LEAK_9876543210=\t"
+            "198.51.100.10:51820\t0.0.0.0/0,::/0\t1700000000\t1024\t2048\t25\n"
+        )
+        self.enabled_units: set[str] = set()
+        self.rp_values: dict[str, int] = {"enp2s0": 1, "proton-pl": 1}
+        self.ip4_rules_has_split = False
+        self.ip6_rules_has_split = False
+
+    def __call__(self, argv: list[str], stdin_text: Optional[str] = None) -> Any:
+        self.calls.append((list(argv), stdin_text))
+
+        for prefix, rc in self.fail_on.items():
+            if tuple(argv[: len(prefix)]) == prefix:
+                return self.mod.CmdResult(rc, "", f"mocked failure for {' '.join(prefix)}")
+
+        if argv[:4] == ["ip", "-4", "route", "show"]:
+            return self.mod.CmdResult(0, "default via 192.168.1.1 dev enp2s0 proto dhcp metric 100\n", "")
+
+        if argv[:2] == ["nmcli", "-t"]:
+            return self.mod.CmdResult(0, "IP4.DNS[1]:192.168.1.1\n", "")
+
+        if argv[:3] == ["ip", "-4", "rule"] and argv[3] == "show":
+            out = "100:\tfrom all fwmark 0x100 lookup main\n" if self.ip4_rules_has_split else "0:\tfrom all lookup local\n"
+            return self.mod.CmdResult(0, out, "")
+        if argv[:4] == ["ip", "-4", "rule", "add"]:
+            self.ip4_rules_has_split = True
+            return self.mod.CmdResult(0, "", "")
+        if argv[:4] == ["ip", "-4", "rule", "del"]:
+            if self.ip4_rules_has_split:
+                self.ip4_rules_has_split = False
+                return self.mod.CmdResult(0, "", "")
+            return self.mod.CmdResult(2, "", "RTNETLINK answers: No such file or directory")
+
+        if argv[:3] == ["ip", "-6", "rule"] and argv[3] == "show":
+            out = "100:\tfrom all fwmark 0x100 lookup main\n" if self.ip6_rules_has_split else "0:\tfrom all lookup local\n"
+            return self.mod.CmdResult(0, out, "")
+        if argv[:4] == ["ip", "-6", "rule", "add"]:
+            self.ip6_rules_has_split = True
+            return self.mod.CmdResult(0, "", "")
+        if argv[:4] == ["ip", "-6", "rule", "del"]:
+            if self.ip6_rules_has_split:
+                self.ip6_rules_has_split = False
+                return self.mod.CmdResult(0, "", "")
+            return self.mod.CmdResult(2, "", "RTNETLINK answers: No such file or directory")
+
+        if argv[:2] == ["sysctl", "-n"]:
+            dev = argv[2].split(".")[-2]
+            return self.mod.CmdResult(0, f"{self.rp_values.get(dev, 1)}\n", "")
+        if argv[:2] == ["sysctl", "-w"]:
+            key, val = argv[2].split("=", 1)
+            dev = key.split(".")[-2]
+            self.rp_values[dev] = int(val)
+            return self.mod.CmdResult(0, f"{key} = {val}\n", "")
+
+        if argv[:2] == ["nft", "-j"]:
+            if self.nft_table_json is None:
+                return self.mod.CmdResult(1, "", "Error: No such file or directory")
+            return self.mod.CmdResult(0, self.nft_table_json, "")
+
+        if argv[:2] == ["wg", "show"]:
+            return self.mod.CmdResult(0, self.wg_dump_stdout, "")
+
+        if argv[:2] == ["systemctl", "is-enabled"]:
+            if argv[2] in self.enabled_units:
+                return self.mod.CmdResult(0, "enabled\n", "")
+            return self.mod.CmdResult(1, "disabled\n", "")
+        if argv[:2] == ["systemctl", "enable"]:
+            self.enabled_units.add(argv[2])
+            return self.mod.CmdResult(0, "", "")
+        if argv[:2] == ["systemctl", "disable"]:
+            self.enabled_units.discard(argv[2])
+            return self.mod.CmdResult(0, "", "")
+
+        return self.mod.CmdResult(0, "", "")
+
+
+class HelperTestBase(unittest.TestCase):
+    """Wspolna baza z izolowanym katalogiem tymczasowym i HelperEnv."""
+
+    def setUp(self) -> None:
+        self.mod = load_helper_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.runner = FakeRunner(self.mod)
+        self.euid = 0
+        self.pkexec_uid: Optional[str] = "1000"
+        self.groups: dict[str, int] = {"wg-split": 987}
+        self.users: dict[int, tuple[str, int]] = {1000: ("mighn", 1000)}
+
+        self.env = self.mod.HelperEnv(
+            wg_dir=self.root / "etc/wireguard",
+            state_dir=self.root / "var/lib/wg-gui",
+            run_dir=self.root / "run/wg-gui",
+            sudoers_file=self.root / "etc/sudoers.d/wg-gui",
+            sys_class_net=self.root / "sys/class/net",
+            nm_resolv_conf=self.root / "run/NetworkManager/resolv.conf",
+            check_root_owner=False,
+            cmd_runner=self.runner,
+            euid_provider=lambda: self.euid,
+            pkexec_uid_provider=lambda: self.pkexec_uid,
+            pwd_lookup=self._pwd_lookup,
+            group_lookup=self._group_lookup,
+            now_fn=lambda: "2026-11-26T18:00:00Z",
+            pid_provider=lambda: 4242,
+        )
+        self.env.sys_class_net.mkdir(parents=True, exist_ok=True)
+        self.helper = self.mod.WgGuiHelper(self.env)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _pwd_lookup(self, uid: int) -> Any:
+        if uid not in self.users:
+            raise KeyError(uid)
+        name, gid = self.users[uid]
+        return types.SimpleNamespace(pw_name=name, pw_gid=gid)
+
+    def _group_lookup(self, name: str) -> Any:
+        if name not in self.groups:
+            raise KeyError(name)
+        return types.SimpleNamespace(gr_gid=self.groups[name])
+
+    def _add_sys_iface(self, name: str, is_wg: bool) -> None:
+        d = self.env.sys_class_net / name
+        d.mkdir(parents=True, exist_ok=True)
+        uevent = "DEVTYPE=wireguard\nINTERFACE=" + name + "\n" if is_wg else "INTERFACE=" + name + "\n"
+        (d / "uevent").write_text(uevent, encoding="utf-8")
+
+    def _import_proton(self, name: str = "proton-pl", extra: Optional[dict[str, Any]] = None) -> tuple[int, dict[str, Any]]:
+        payload: dict[str, Any] = {
+            "is_import": True,
+            "conf_text": SAMPLE_PROTON_CONF,
+            "original_filename": "pl-free-01.protonvpn.udp.conf",
+        }
+        if extra:
+            payload.update(extra)
+        return self.helper.dispatch(["save", name], json.dumps(payload))
+
+
+class TestHelperUnit(HelperTestBase):
+    """Testy funkcjonalne wszystkich 15 podkomend i logiki sieciowej."""
+
+    def test_version_works_without_root_and_rejects_extra_args(self) -> None:
+        self.euid = 1000
+        rc, resp = self.helper.dispatch(["version"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(resp["ok"])
+        self.assertEqual(resp["data"]["api_version"], 1)
+
+        rc_err, resp_err = self.helper.dispatch(["version", "extra"])
+        self.assertNotEqual(rc_err, 0)
+        self.assertEqual(resp_err["error_code"], "INVALID_ARGS")
+
+    def test_arity_validation_across_subcommands(self) -> None:
+        bad_calls = [
+            [],
+            ["unknown-cmd"],
+            ["up"],
+            ["down", "a", "b"],
+            ["switch"],
+            ["reapply"],
+            ["hook-up"],
+            ["save"],
+            ["adopt"],
+            ["adopt", "scan", "extra"],
+            ["adopt", "import"],
+            ["delete", "proton-pl"],
+            ["delete", "proton-pl", "invalid"],
+            ["restore", "proton-pl"],
+            ["restore", "proton-pl", "back", "0"],
+            ["autostart", "proton-pl"],
+            ["autostart", "proton-pl", "maybe"],
+            ["convenient"],
+            ["convenient", "maybe"],
+            ["emergency-reset", "extra"],
+        ]
+        for argv in bad_calls:
+            with self.subTest(argv=argv):
+                rc, resp = self.helper.dispatch(argv)
+                self.assertNotEqual(rc, 0)
+                self.assertFalse(resp["ok"])
+                self.assertEqual(resp["error_code"], "INVALID_ARGS")
+
+    def test_save_import_proton_lossless_dns_and_custom_split_block(self) -> None:
+        rc, resp = self._import_proton("proton-pl")
+        self.assertEqual(rc, 0)
+        self.assertEqual(resp["data"]["profile_json"]["profile_kind"], "full_tunnel")
+        self.assertEqual(resp["data"]["profile_json"]["tunnel_dns"], "10.2.0.1")
+        self.assertTrue((self.env.wg_dir / "proton-pl.conf.VPNbak0").is_file())
+
+        conf_text = (self.env.wg_dir / "proton-pl.conf").read_text(encoding="utf-8")
+        self.assertIn("# Keep inline comment", conf_text)
+        self.assertIn("AllowedIPs = 0.0.0.0/0, ::/0", conf_text)
+        self.assertIn("Address = 10.2.0.2/32, fd00::2/128", conf_text)
+        self.assertIn("DNS = 10.2.0.1, 2001:db8::1", conf_text)
+
+        # Przelaczenie na only_in_tunnel prefiksuje DNS i dodaje Table = off
+        rc2, _ = self.helper.dispatch(["save", "proton-pl"], json.dumps({"split_mode": "only_in_tunnel"}))
+        self.assertEqual(rc2, 0)
+        conf_only = (self.env.wg_dir / "proton-pl.conf").read_text(encoding="utf-8")
+        self.assertIn("# WG-GUI-DISABLED-DNS: DNS = 10.2.0.1, 2001:db8::1", conf_only)
+        self.assertIn("Table = off", conf_only)
+
+        # Powrot do off + tunnel bezstratnie odprefiksowuje oryginalny DNS
+        rc3, _ = self.helper.dispatch(["save", "proton-pl"], json.dumps({"split_mode": "off", "dns_mode": "tunnel"}))
+        self.assertEqual(rc3, 0)
+        conf_back = (self.env.wg_dir / "proton-pl.conf").read_text(encoding="utf-8")
+        self.assertIn("DNS = 10.2.0.1, 2001:db8::1", conf_back)
+        self.assertNotIn("# WG-GUI-DISABLED-DNS:", conf_back)
+        self.assertNotIn("Table = off", conf_back)
+
+        # Profil custom: dozwolony z split_mode=off, odrzucany dla split_mode=exclude
+        rc_c_bad, resp_c_bad = self.helper.dispatch(
+            ["save", "mycustom"],
+            json.dumps({"is_import": True, "conf_text": SAMPLE_CUSTOM_CONF, "split_mode": "exclude"}),
+        )
+        self.assertNotEqual(rc_c_bad, 0)
+        self.assertEqual(resp_c_bad["error_code"], "INVALID_ARGS")
+
+        rc_c_ok, resp_c_ok = self.helper.dispatch(
+            ["save", "mycustom"],
+            json.dumps({"is_import": True, "conf_text": SAMPLE_CUSTOM_CONF}),
+        )
+        self.assertEqual(rc_c_ok, 0)
+        self.assertEqual(resp_c_ok["data"]["profile_json"]["profile_kind"], "custom")
+
+    def test_adopt_scan_and_import(self) -> None:
+        self.env.wg_dir.mkdir(parents=True, exist_ok=True)
+        long_file = self.env.wg_dir / "wg-PL-FREE-102-protonvpn.conf"
+        long_file.write_text(SAMPLE_PROTON_CONF, encoding="utf-8")
+
+        rc_scan, resp_scan = self.helper.dispatch(["adopt", "scan"])
+        self.assertEqual(rc_scan, 0)
+        files = resp_scan["data"]["unmanaged_files"]
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0]["name"], "wg-PL-FREE-102-protonvpn.conf")
+        self.assertFalse(files[0]["valid_name"])
+        self.assertEqual(files[0]["profile_kind"], "full_tunnel")
+        self.assertLessEqual(len(files[0]["suggested_profile"]), 15)
+
+        suggested = files[0]["suggested_profile"]
+        rc_imp, resp_imp = self.helper.dispatch(
+            ["adopt", "import", suggested],
+            json.dumps({"source_filename": "wg-PL-FREE-102-protonvpn.conf"}),
+        )
+        self.assertEqual(rc_imp, 0)
+        self.assertEqual(resp_imp["data"]["backup_file"], f"{suggested}.conf.VPNbak0")
+        self.assertTrue((self.env.wg_dir / f"{suggested}.conf.VPNbak0").is_file())
+        self.assertTrue((self.env.profiles_dir / f"{suggested}.json").is_file())
+
+    def test_hook_up_all_three_modes_and_rp_filter_idempotency(self) -> None:
+        self._import_proton("proton-pl")
+
+        # 1. Tryb off + block_lan=True
+        self.helper.dispatch(["save", "proton-pl"], json.dumps({"split_mode": "off", "block_lan": True}))
+        rc, resp = self.helper.dispatch(["hook-up", "proton-pl"])
+        self.assertEqual(rc, 0)
+        nft_scripts = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin]
+        s_off = nft_scripts[-1]
+        self.assertIn("destroy table inet wg_gui", s_off)
+        self.assertIn('comment "wg-gui:v1:profile=proton-pl:mode=off:ks=1:lan_block=1:ipv6_block=1"', s_off)
+        self.assertIn('oifname "proton-pl" tcp flags syn / syn,rst tcp option maxseg size set rt mtu', s_off)
+        self.assertIn("ip daddr $LAN_NETS reject with icmp type admin-prohibited", s_off)
+        self.assertIn("meta nfproto ipv6 reject with icmpv6 type admin-prohibited", s_off)
+
+        # Weryfikacja idempotencji rp_filter_<dev>.json
+        rp_file = self.env.run_dir / "rp_filter_enp2s0.json"
+        self.assertTrue(rp_file.is_file())
+        self.assertEqual(json.loads(rp_file.read_text(encoding="utf-8"))["original_value"], 1)
+
+        # 2. Tryb exclude
+        self.helper.dispatch(["save", "proton-pl"], json.dumps({"split_mode": "exclude", "block_lan": False}))
+        rc_ex, _ = self.helper.dispatch(["hook-up", "proton-pl"])
+        self.assertEqual(rc_ex, 0)
+        s_ex = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin][-1]
+        self.assertIn("meta skgid 987 meta mark set 0x100", s_ex)
+        self.assertIn('meta mark 0x100 oifname != "lo" oifname != "proton-pl" masquerade', s_ex)
+        self.assertIn("dnat ip to 192.168.1.1:53", s_ex)
+        self.assertTrue(any(argv[:4] == ["ip", "-6", "rule", "add"] for argv, _ in self.runner.calls))
+        # Ponowny hook-up NIE nadpisal original_value (wciaz 1, mimo ze biezaca wartosc to 2)
+        self.assertEqual(json.loads(rp_file.read_text(encoding="utf-8"))["original_value"], 1)
+
+        # 3. Tryb only_in_tunnel + block_ipv6_global=True
+        self.helper.dispatch(
+            ["save", "proton-pl"],
+            json.dumps({"split_mode": "only_in_tunnel", "block_ipv6_global": True}),
+        )
+        rc_only, _ = self.helper.dispatch(["hook-up", "proton-pl"])
+        self.assertEqual(rc_only, 0)
+        s_only = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin][-1]
+        self.assertIn("meta skgid 987 meta mark set 0x100", s_only)
+        self.assertIn("dnat ip to 10.2.0.1:53", s_only)
+        self.assertIn("meta nfproto ipv6 reject with icmpv6 type admin-prohibited", s_only)
+        self.assertTrue(
+            any(
+                argv == ["ip", "-4", "route", "replace", "blackhole", "default", "table", "51825", "metric", "1000"]
+                for argv, _ in self.runner.calls
+            )
+        )
+
+    def test_hook_up_rollback_on_ip_rule_failure(self) -> None:
+        self._import_proton("proton-pl", {"split_mode": "exclude"})
+        self.runner.fail_on[("ip", "-4", "rule", "add")] = 2
+        rc, resp = self.helper.dispatch(["hook-up", "proton-pl"])
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(resp["ok"])
+        self.assertTrue(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+
+    def test_hook_down_best_effort_and_switching_marker(self) -> None:
+        self._import_proton("proton-pl")
+        # Nawet gdy nft zawiedzie, hook-down ZAWSZE zwraca exit 0
+        self.runner.fail_on[("nft", "destroy")] = 1
+        rc, resp = self.helper.dispatch(["hook-down", "proton-pl"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(resp["ok"])
+        self.assertFalse(resp["data"]["switching"])
+        self.assertTrue(resp["data"]["warnings"])
+
+        # Z poprawnym /run/wg-gui/switching: NIE wywoluje nft destroy
+        self.runner.calls.clear()
+        self.runner.fail_on.clear()
+        self.env.run_dir.mkdir(parents=True, exist_ok=True)
+        self.env.switching_file.write_text(json.dumps({"pid": 4242, "timestamp": "2026-11-26T18:00:00Z"}), encoding="utf-8")
+        rc2, resp2 = self.helper.dispatch(["hook-down", "proton-pl"])
+        self.assertEqual(rc2, 0)
+        self.assertTrue(resp2["data"]["switching"])
+        self.assertFalse(resp2["data"]["nft_removed"])
+        self.assertFalse(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+
+    def test_switch_loads_switching_table_and_cleans_up_on_error(self) -> None:
+        self._import_proton("prof-a")
+        self._import_proton("prof-b")
+        self._add_sys_iface("prof-a", is_wg=True)
+
+        rc, resp = self.helper.dispatch(["switch", "prof-b"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(resp["data"]["previous_profile"], "prof-a")
+        self.assertEqual(resp["data"]["active_profile"], "prof-b")
+        self.assertFalse(self.env.switching_file.exists())
+        sw_scripts = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin and "mode=switching" in stdin]
+        self.assertEqual(len(sw_scripts), 1)
+
+        # Blad startu nowego profilu czysci przejsciowa tabele i plik switching
+        self.runner.calls.clear()
+        self.runner.fail_on[("systemctl", "start", "wg-quick@prof-b")] = 1
+        rc_fail, resp_fail = self.helper.dispatch(["switch", "prof-b"])
+        self.assertNotEqual(rc_fail, 0)
+        self.assertEqual(resp_fail["error_code"], "SYSTEMCTL_ERROR")
+        self.assertFalse(self.env.switching_file.exists())
+        self.assertTrue(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+
+    def test_status_parses_wg_dump_and_detects_nft_rule_loss(self) -> None:
+        self._import_proton("proton-pl")
+        self._add_sys_iface("proton-pl", is_wg=True)
+
+        # Brak tabeli nft przy aktywnym zarzadzanym WG -> nft_rule_loss_detected = True
+        self.runner.nft_table_json = None
+        rc, resp = self.helper.dispatch(["status", "proton-pl"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(resp["data"]["nft_rule_loss_detected"])
+        self.assertFalse(resp["data"]["nft_table_present"])
+        self.assertEqual(resp["data"]["profile_detail"]["wg_stats"]["listen_port"], 51820)
+
+        # Z obecna tabela nft i komentarzem
+        self.runner.nft_table_json = json.dumps(
+            {
+                "nftables": [
+                    {
+                        "table": {
+                            "family": "inet",
+                            "name": "wg_gui",
+                            "comment": "wg-gui:v1:profile=proton-pl:mode=off:ks=1:lan_block=0:ipv6_block=1",
+                        }
+                    }
+                ]
+            }
+        )
+        rc2, resp2 = self.helper.dispatch(["status"])
+        self.assertEqual(rc2, 0)
+        self.assertTrue(resp2["data"]["nft_table_present"])
+        self.assertFalse(resp2["data"]["nft_rule_loss_detected"])
+        self.assertEqual(resp2["data"]["nft_meta"]["profile"], "proton-pl")
+
+    def test_autostart_enforces_single_profile(self) -> None:
+        self._import_proton("prof-a")
+        self._import_proton("prof-b")
+
+        rc1, _ = self.helper.dispatch(["autostart", "prof-a", "on"])
+        self.assertEqual(rc1, 0)
+        self.assertIn("wg-quick@prof-a", self.runner.enabled_units)
+
+        rc2, _ = self.helper.dispatch(["autostart", "prof-b", "on"])
+        self.assertEqual(rc2, 0)
+        self.assertNotIn("wg-quick@prof-a", self.runner.enabled_units)
+        self.assertIn("wg-quick@prof-b", self.runner.enabled_units)
+
+        rc3, resp3 = self.helper.dispatch(["autostart", "prof-b", "off"])
+        self.assertEqual(rc3, 0)
+        self.assertFalse(resp3["data"]["enabled"])
+        self.assertNotIn("wg-quick@prof-b", self.runner.enabled_units)
+
+    def test_backup_retention_15_saves_keeps_bak0_and_10_steps(self) -> None:
+        self._import_proton("proton-pl")
+        for idx in range(15):
+            rc, _ = self.helper.dispatch(["save", "proton-pl"], json.dumps({"mtu": 1300 + idx}))
+            self.assertEqual(rc, 0)
+
+        baks = sorted(p.name for p in self.env.wg_dir.glob("proton-pl.conf.VPNbak*"))
+        self.assertIn("proton-pl.conf.VPNbak0", baks)
+        step_baks = [b for b in baks if b != "proton-pl.conf.VPNbak0"]
+        self.assertEqual(len(step_baks), 10)
+
+    def test_restore_original_back_and_step(self) -> None:
+        self._import_proton("proton-pl")
+        # Krok 2: zmiana MTU na 1380 (zapisuje poprzedni stan mtu=None jako VPNbak2)
+        rc2, resp2 = self.helper.dispatch(["save", "proton-pl"], json.dumps({"mtu": 1380}))
+        self.assertEqual(rc2, 0)
+        step2_id = resp2["data"]["step_id"]
+
+        # Krok 3: zmiana MTU na 1400 (zapisuje stan mtu=1380 jako VPNbak3)
+        rc3, _ = self.helper.dispatch(["save", "proton-pl"], json.dumps({"mtu": 1400}))
+        self.assertEqual(rc3, 0)
+
+        # restore back 1 -> przywraca stan sprzed kroku 3 (mtu=1380)
+        rc_b1, _ = self.helper.dispatch(["restore", "proton-pl", "back", "1"])
+        self.assertEqual(rc_b1, 0)
+        self.assertEqual(json.loads((self.env.profiles_dir / "proton-pl.json").read_text())["mtu"], 1380)
+
+        # restore step step2_id -> przywraca stan sprzed kroku 2 (mtu=None)
+        rc_st, _ = self.helper.dispatch(["restore", "proton-pl", "step", str(step2_id)])
+        self.assertEqual(rc_st, 0)
+        self.assertIsNone(json.loads((self.env.profiles_dir / "proton-pl.json").read_text())["mtu"])
+
+        # restore original -> przywraca z VPNbak0
+        rc_orig, resp_orig = self.helper.dispatch(["restore", "proton-pl", "original"])
+        self.assertEqual(rc_orig, 0)
+        self.assertEqual(resp_orig["data"]["restored_from"], "proton-pl.conf.VPNbak0")
+
+    def test_delete_archive_and_purge(self) -> None:
+        self._import_proton("prof-arch")
+        rc_a, resp_a = self.helper.dispatch(["delete", "prof-arch", "archive"])
+        self.assertEqual(rc_a, 0)
+        self.assertEqual(resp_a["data"]["mode"], "archive")
+        archived_dir = Path(resp_a["data"]["archived_to"])
+        self.assertTrue((archived_dir / "prof-arch.conf").is_file())
+        self.assertTrue((archived_dir / "prof-arch.conf.VPNbak0").is_file())
+        self.assertFalse((self.env.wg_dir / "prof-arch.conf").exists())
+        self.assertFalse((self.env.profiles_dir / "prof-arch.json").exists())
+
+        self._import_proton("prof-purge")
+        rc_p, resp_p = self.helper.dispatch(["delete", "prof-purge", "purge"])
+        self.assertEqual(rc_p, 0)
+        self.assertIsNone(resp_p["data"]["archived_to"])
+        self.assertFalse((self.env.wg_dir / "prof-purge.conf").exists())
+        self.assertFalse((self.env.wg_dir / "prof-purge.conf.VPNbak0").exists())
+
+    def test_emergency_reset_cleans_everything(self) -> None:
+        self._import_proton("proton-pl", {"split_mode": "exclude"})
+        self._add_sys_iface("proton-pl", is_wg=True)
+        self.helper.dispatch(["hook-up", "proton-pl"])
+        self.env.switching_file.write_text('{"pid": 1}\n', encoding="utf-8")
+
+        rc, resp = self.helper.dispatch(["emergency-reset"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(resp["data"]["nft_removed"])
+        self.assertFalse(self.env.switching_file.exists())
+        self.assertIn("enp2s0", resp["data"]["rp_filter_restored"])
+        self.assertEqual(self.runner.rp_values["enp2s0"], 1)
+        self.assertFalse(self.runner.ip4_rules_has_split)
+        self.assertFalse(self.runner.ip6_rules_has_split)
+
+    def test_polkit_policy_xml_valid(self) -> None:
+        tree = ET.parse(str(POLICY_FILE))
+        root = tree.getroot()
+        self.assertEqual(root.tag, "policyconfig")
+        action = root.find("action")
+        self.assertIsNotNone(action)
+        assert action is not None
+        self.assertEqual(action.attrib.get("id"), "org.wggui.helper.exec")
+        defaults = action.find("defaults")
+        assert defaults is not None
+        self.assertEqual(defaults.findtext("allow_active"), "auth_admin_keep")
+        annotate = action.find("annotate")
+        assert annotate is not None
+        self.assertEqual(annotate.attrib.get("key"), "org.freedesktop.policykit.exec.path")
+        self.assertEqual(annotate.text, "/usr/local/libexec/wg-gui-helper")
+        descs = action.findall("description")
+        self.assertTrue(any(d.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "pl" for d in descs))
+
+
+if __name__ == "__main__":
+    unittest.main()

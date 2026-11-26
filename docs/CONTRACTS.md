@@ -239,7 +239,7 @@ Każda podkomenda `wg-gui-helper` wypisuje na `stdout` pojedynczy obiekt JSON (k
 | # | Podkomenda i arność | `stdin` | Schemat `data` (sukces) |
 |---|---|---|---|
 | 1 | `version` (0 arg.) | brak | `{"api_version": 1, "helper_path": "/usr/local/libexec/wg-gui-helper"}` |
-| 2 | `status [profil]` (0 lub 1 arg.) | brak | `{"active_interfaces": [...], "managed_profiles": [...], "nft_table_present": bool, "nft_meta": dict \| null, "unmanaged_wg_active": bool, "autostart_profile": str \| null, "convenient_mode": bool, "profile_detail": dict \| null}` |
+| 2 | `status [profil]` (0 lub 1 arg.) | brak | `{"active_interfaces": [...], "managed_profiles": [...], "nft_table_present": bool, "nft_rule_loss_detected": bool, "nft_meta": dict \| null, "unmanaged_wg_active": bool, "autostart_profile": str \| null, "convenient_mode": bool, "profile_detail": dict \| null}` |
 | 3 | `up <profil>` (1 arg.) | brak | `{"profile": str, "active": true}` |
 | 4 | `down <profil>` (1 arg.) | brak | `{"profile": str, "active": false}` |
 | 5 | `switch <nowy_profil>` (1 arg.) | brak | `{"previous_profile": str \| null, "active_profile": str}` |
@@ -247,10 +247,10 @@ Każda podkomenda `wg-gui-helper` wypisuje na `stdout` pojedynczy obiekt JSON (k
 | 7 | `hook-up <profil>` (1 arg.) | brak | `{"profile": str, "wan_dev": str, "split_mode": str, "nft_loaded": true}` |
 | 8 | `hook-down <profil>` (1 arg.) | brak | `{"profile": str, "switching": bool, "nft_removed": bool, "warnings": [str]}` |
 | 9 | `save <profil>` (1 arg.) | JSON z ustawieniami profilu (`settings` jak w `profiles/<profil>.json` bez `schema_version`/`updated_at`); przy imporcie nowego pliku z katalogu użytkownika dodatkowo `"is_import": true`, `"conf_text": str` oraz opcjonalnie `"original_filename": str \| null` | `{"profile": str, "step_id": int, "backup_file": str \| null, "profile_json": dict}` |
-| 10 | `adopt scan` (1 arg.) lub `adopt import <profil>` (2 arg.) | `scan`: brak; `import`: JSON `{"source_filename": str, "settings": dict \| null}` (wyłącznie sama nazwa pliku w `/etc/wireguard/`, bez `/` ani `..`, walidowana przez `SOURCE_FILENAME_REGEX`, otwierana przez `O_RDONLY \| O_NOFOLLOW` + `fstat`) | `scan`: `{"unmanaged_files": [{"name": str, "valid_name": bool, "profile_kind": str, "has_forbidden": bool}]}`; `import`: `{"profile": str, "profile_kind": str, "step_id": int, "backup_file": str}` |
-| 11 | `delete <profil>` (1 arg.) | brak | `{"profile": str, "archived_to": str, "step_id": int}` |
+| 10 | `adopt scan` (1 arg.) lub `adopt import <profil>` (2 arg.) | `scan`: brak; `import`: JSON `{"source_filename": str, "settings": dict \| null}` (wyłącznie sama nazwa pliku w `/etc/wireguard/`, bez `/` ani `..`, walidowana przez `SOURCE_FILENAME_REGEX`, otwierana przez `O_RDONLY \| O_NOFOLLOW` + `fstat`) | `scan`: `{"unmanaged_files": [{"name": str, "valid_name": bool, "profile_kind": str, "has_forbidden": bool, "suggested_profile": str}]}`; `import`: `{"profile": str, "profile_kind": str, "step_id": int, "backup_file": str}` |
+| 11 | `delete <profil> <archive\|purge>` (2 arg.) | brak | `{"profile": str, "mode": "archive" \| "purge", "archived_to": str \| null, "step_id": int}` |
 | 12 | `restore <profil> original` (2 arg.) lub `restore <profil> back <N>` (3 arg.) lub `restore <profil> step <STEP_ID>` (3 arg.) | brak | `{"profile": str, "restored_from": str, "step_id": int}` |
-| 13 | `autostart on <profil>` (2 arg.) lub `autostart off` (1 arg.) | brak | `{"enabled": bool, "profile": str \| null}` |
+| 13 | `autostart <profil> <on\|off>` (2 arg.) | brak | `{"enabled": bool, "profile": str \| null}` |
 | 14 | `convenient on` (1 arg.) lub `convenient off` (1 arg.) | brak | `{"enabled": bool, "sudoers_file": "/etc/sudoers.d/wg-gui"}` |
 | 15 | `emergency-reset` (0 arg.) | brak | `{"stopped_interfaces": [str], "nft_removed": bool, "rules_cleaned": bool, "rp_filter_restored": [str]}` |
 

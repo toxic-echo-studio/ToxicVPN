@@ -1,0 +1,2063 @@
+#!/usr/bin/env python3
+"""wg-gui-helper - jednoplikowy backend uprzywilejowany dla wg-gui.
+
+Korzysta wylacznie z biblioteki standardowej Pythona 3.
+Zgodny ze Specyfikacja v5.1 oraz zamrozonymi kontraktami (HELPER_API_VERSION = 1).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import datetime
+import errno
+import fcntl
+import grp
+import ipaddress
+import json
+import os
+import pwd
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable, Iterator, Optional
+
+# ==============================================================================
+# Stale globalne (zgodne z docs/CONTRACTS.md)
+# ==============================================================================
+HELPER_API_VERSION = 1
+HELPER_PATH = "/usr/local/libexec/wg-gui-helper"
+
+FWMARK_WG_QUICK = 0xca6c
+FWMARK_SPLIT = 0x100
+SPLIT_ROUTE_TABLE = 51825
+MAX_STEP_BACKUPS = 10
+
+PROFILE_NAME_REGEX = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}$"
+IFACE_NAME_REGEX = r"^[a-zA-Z0-9_.-]{1,15}$"
+SOURCE_FILENAME_REGEX = r"^[a-zA-Z0-9_.-]+\.conf$"
+USERNAME_REGEX = r"^[a-z_][a-z0-9_-]{0,31}$"
+
+_PROFILE_RE = re.compile(PROFILE_NAME_REGEX)
+_IFACE_RE = re.compile(IFACE_NAME_REGEX)
+_SOURCE_FILE_RE = re.compile(SOURCE_FILENAME_REGEX)
+_USERNAME_RE = re.compile(USERNAME_REGEX)
+
+FORBIDDEN_PROFILE_NAMES = (
+    "all",
+    "default",
+    "lo",
+    "tunl0",
+    "sit0",
+    "gre0",
+    "gretap0",
+    "erspan0",
+)
+
+FORBIDDEN_CONF_DIRECTIVES = (
+    "preup",
+    "postup",
+    "predown",
+    "postdown",
+    "saveconfig",
+    "table",
+    "fwmark",
+)
+
+MANAGED_BLOCK_BEGIN = "# --- BEGIN WG-GUI MANAGED ---"
+MANAGED_BLOCK_END = "# --- END WG-GUI MANAGED ---"
+DISABLED_DNS_PREFIX = "# WG-GUI-DISABLED-DNS: "
+
+LAN_NETS = (
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "100.64.0.0/10",
+    "224.0.0.0/4",
+    "255.255.255.255/32",
+)
+
+VALID_SPLIT_MODES = ("off", "exclude", "only_in_tunnel")
+VALID_DNS_MODES = ("tunnel", "custom", "system")
+
+_NFT_COMMENT_RE = re.compile(
+    r"^wg-gui:v1:profile=([a-zA-Z0-9_-]+):mode=(off|exclude|only_in_tunnel|switching)"
+    r":ks=([01]):lan_block=([01]):ipv6_block=([01])$"
+)
+
+
+# ==============================================================================
+# Wyjatki i struktury srodowiska
+# ==============================================================================
+class HelperError(Exception):
+    """Kontrolowany blad biznesowy lub bezpieczenstwa helpera."""
+
+    def __init__(self, error_code: str, message: str, exit_code: int = 1) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+        self.message = message
+        self.exit_code = exit_code
+
+
+@dataclasses.dataclass
+class CmdResult:
+    """Wynik wywolania zewnetrznej komendy."""
+
+    returncode: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+def _default_cmd_runner(argv: list[str], stdin_text: Optional[str] = None) -> CmdResult:
+    proc = subprocess.run(
+        argv,
+        input=stdin_text,
+        capture_output=True,
+        text=True,
+        shell=False,
+        check=False,
+    )
+    return CmdResult(proc.returncode, proc.stdout, proc.stderr)
+
+
+def _default_now_utc() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclasses.dataclass
+class HelperEnv:
+    """Twarde sciezki produkcyjne i punkty wstrzykiwania dla testow.
+
+    Sciezki NIGDY nie sa odczytywane ze zmiennych srodowiskowych procesu.
+    """
+
+    wg_dir: Path = Path("/etc/wireguard")
+    state_dir: Path = Path("/var/lib/wg-gui")
+    run_dir: Path = Path("/run/wg-gui")
+    sudoers_file: Path = Path("/etc/sudoers.d/wg-gui")
+    sys_class_net: Path = Path("/sys/class/net")
+    nm_resolv_conf: Path = Path("/run/NetworkManager/resolv.conf")
+    helper_path: str = HELPER_PATH
+    check_root_owner: bool = True
+    cmd_runner: Callable[[list[str], Optional[str]], CmdResult] = _default_cmd_runner
+    euid_provider: Callable[[], int] = os.geteuid
+    pkexec_uid_provider: Callable[[], Optional[str]] = lambda: os.environ.get("PKEXEC_UID")
+    pwd_lookup: Callable[[int], Any] = pwd.getpwuid
+    group_lookup: Callable[[str], Any] = grp.getgrnam
+    fstat_fn: Callable[[int], os.stat_result] = os.fstat
+    now_fn: Callable[[], str] = _default_now_utc
+    pid_provider: Callable[[], int] = os.getpid
+
+    @property
+    def profiles_dir(self) -> Path:
+        return self.state_dir / "profiles"
+
+    @property
+    def manifest_file(self) -> Path:
+        return self.state_dir / "manifest.json"
+
+    @property
+    def archive_dir(self) -> Path:
+        return self.wg_dir / ".wg-gui-archive"
+
+    @property
+    def switching_file(self) -> Path:
+        return self.run_dir / "switching"
+
+
+# ==============================================================================
+# Funkcje walidacji i bezpiecznego I/O
+# ==============================================================================
+def validate_ipv4(value: str, field_name: str = "ip") -> str:
+    """Waliduje adres IPv4 przez ipaddress.IPv4Address."""
+    if not isinstance(value, str) or not value.strip():
+        raise HelperError("INVALID_ARGS", f"Niepoprawny adres IPv4 w polu {field_name}.")
+    try:
+        return str(ipaddress.IPv4Address(value.strip()))
+    except ValueError as exc:
+        raise HelperError("INVALID_ARGS", f"Niepoprawny adres IPv4 w polu {field_name}: {value!r}") from exc
+
+
+def validate_iface_name(name: str) -> str:
+    """Waliduje nazwe interfejsu sieciowego."""
+    if not isinstance(name, str) or not _IFACE_RE.match(name):
+        raise HelperError("INVALID_ARGS", f"Niepoprawna nazwa interfejsu: {name!r}")
+    return name
+
+
+def validate_source_filename(name: str) -> str:
+    """Waliduje nazwe pliku zrodlowego w /etc/wireguard/ (bez sciezki)."""
+    if (
+        not isinstance(name, str)
+        or "/" in name
+        or "\\" in name
+        or ".." in name
+        or not _SOURCE_FILE_RE.match(name)
+    ):
+        raise HelperError("INVALID_ARGS", f"Niepoprawna nazwa pliku zrodlowego: {name!r}")
+    return name
+
+
+def is_wireguard_iface(sys_class_net: Path, iface: str) -> bool:
+    """Sprawdza po /sys/class/net/<iface>/uevent, czy interfejs to WireGuard."""
+    uevent_path = sys_class_net / iface / "uevent"
+    try:
+        content = uevent_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    for line in content.splitlines():
+        if line.strip() == "DEVTYPE=wireguard":
+            return True
+    return False
+
+
+def validate_profile_name(name: str, sys_class_net: Path, check_iface_conflict: bool = True) -> str:
+    """Waliduje nazwe profilu: regex, czarna lista oraz kolizja z nie-WG interfejsem."""
+    if not isinstance(name, str) or not _PROFILE_RE.match(name):
+        raise HelperError("INVALID_PROFILE_NAME", f"Niepoprawna nazwa profilu: {name!r}")
+    if name.lower() in FORBIDDEN_PROFILE_NAMES:
+        raise HelperError("INVALID_PROFILE_NAME", f"Zabroniona nazwa profilu: {name!r}")
+    if check_iface_conflict:
+        iface_dir = sys_class_net / name
+        if iface_dir.exists() and not is_wireguard_iface(sys_class_net, name):
+            raise HelperError(
+                "CONFLICT_IFACE",
+                f"Nazwa profilu {name!r} koliduje z istniejacym interfejsem nie-WireGuard.",
+            )
+    return name
+
+
+def ensure_dir(path: Path, mode: int, gid: Optional[int] = None, do_chown: bool = False) -> None:
+    """Tworzy katalog z wymaganymi uprawnieniami."""
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, mode)
+    if do_chown and gid is not None:
+        os.chown(path, 0, gid)
+
+
+def safe_read_root_file(path: Path, env: HelperEnv, require_strict_mode: bool = True) -> str:
+    """Bezpiecznie odczytuje plik przez O_RDONLY | O_NOFOLLOW oraz fstat (bez TOCTOU)."""
+    try:
+        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError as exc:
+        raise HelperError("NOT_FOUND", f"Nie znaleziono pliku: {path}") from exc
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise HelperError("PERMISSION_ERROR", f"Odrzucono symlink: {path}") from exc
+        raise HelperError("PERMISSION_ERROR", f"Blad otwarcia pliku {path}: {exc}") from exc
+
+    try:
+        st = env.fstat_fn(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise HelperError("PERMISSION_ERROR", f"Sciezka nie jest zwyklym plikiem: {path}")
+        if env.check_root_owner:
+            if st.st_uid != 0 or st.st_gid != 0:
+                raise HelperError("PERMISSION_ERROR", f"Niepoprawny wlasciciel pliku {path} (wymagane root:root).")
+            if require_strict_mode and (st.st_mode & 0o077) != 0:
+                raise HelperError("PERMISSION_ERROR", f"Zbyt szerokie uprawnienia pliku {path} (wymagane 0600).")
+            if not require_strict_mode and (st.st_mode & 0o022) != 0:
+                raise HelperError("PERMISSION_ERROR", f"Plik {path} ma prawo zapisu dla grupy/innych.")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8")
+    finally:
+        os.close(fd)
+
+
+def atomic_write_file(
+    path: Path,
+    content: str,
+    mode: int,
+    gid: Optional[int] = None,
+    do_chown: bool = False,
+) -> None:
+    """Atomowo zapisuje plik (O_CREAT | O_EXCL, fsync pliku i katalogu, os.replace)."""
+    parent = path.parent
+    tmp_name = f".{path.name}.tmp.{os.getpid()}.{secrets.token_hex(6)}"
+    tmp_path = parent / tmp_name
+    data = content.encode("utf-8")
+
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        view = memoryview(data)
+        written = 0
+        while written < len(data):
+            written += os.write(fd, view[written:])
+        os.fchmod(fd, mode)
+        if do_chown and gid is not None:
+            os.fchown(fd, 0, gid)
+        os.fsync(fd)
+    except Exception:
+        os.close(fd)
+        with contextlib.suppress(OSError):
+            os.unlink(str(tmp_path))
+        raise
+    os.close(fd)
+
+    try:
+        os.replace(str(tmp_path), str(path))
+    except Exception:
+        with contextlib.suppress(OSError):
+            os.unlink(str(tmp_path))
+        raise
+
+    dir_fd = os.open(str(parent), os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def resolve_pkexec_user(env: HelperEnv) -> tuple[str, int]:
+    """Zwraca (username, primary_gid) wylacznie na podstawie PKEXEC_UID."""
+    raw_uid = env.pkexec_uid_provider()
+    if raw_uid is None or not str(raw_uid).strip():
+        raise HelperError("PERMISSION_ERROR", "Brak zmiennej PKEXEC_UID.")
+    try:
+        uid = int(str(raw_uid).strip())
+    except ValueError as exc:
+        raise HelperError("PERMISSION_ERROR", f"Niepoprawna wartosc PKEXEC_UID: {raw_uid!r}") from exc
+    if uid <= 0:
+        raise HelperError("PERMISSION_ERROR", f"PKEXEC_UID musi wskazywac uzytkownika nie-root (otrzymano {uid}).")
+    try:
+        pw = env.pwd_lookup(uid)
+    except KeyError as exc:
+        raise HelperError("PERMISSION_ERROR", f"Nie znaleziono uzytkownika dla PKEXEC_UID={uid}.") from exc
+    username = pw.pw_name
+    if not isinstance(username, str) or not _USERNAME_RE.match(username):
+        raise HelperError("PERMISSION_ERROR", f"Niebezpieczna nazwa uzytkownika: {username!r}")
+    return username, int(pw.pw_gid)
+
+
+# ==============================================================================
+# Bezstratny parser i generator plikow .conf
+# ==============================================================================
+@dataclasses.dataclass
+class ParsedConf:
+    """Wynik bezstratnego parsowania pliku WireGuard .conf."""
+
+    lines: list[str]
+    profile_kind: str
+    peer_count: int
+    extracted_tunnel_dns: Optional[str]
+
+
+def _extract_first_ipv4(value: str) -> Optional[str]:
+    for part in value.split(","):
+        candidate = part.strip()
+        if not candidate:
+            continue
+        try:
+            return str(ipaddress.IPv4Address(candidate))
+        except ValueError:
+            continue
+    return None
+
+
+def parse_and_validate_conf(raw_text: str) -> ParsedConf:
+    """Bezstratnie parsuje .conf, wycina blok zarzadzany i wykrywa zakazane dyrektywy."""
+    raw_lines = raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    # Usun pojedyncza pusta linie na koncu po split, zeby nie kumulowac pustych linii
+    if raw_lines and raw_lines[-1] == "":
+        raw_lines = raw_lines[:-1]
+
+    cleaned_lines: list[str] = []
+    in_managed = False
+    managed_blocks_seen = 0
+
+    for line in raw_lines:
+        stripped = line.strip()
+        if stripped == MANAGED_BLOCK_BEGIN:
+            if in_managed or managed_blocks_seen > 0:
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    "Wykryto zagniezdzony lub zduplikowany blok WG-GUI MANAGED.",
+                )
+            in_managed = True
+            managed_blocks_seen += 1
+            continue
+        if stripped == MANAGED_BLOCK_END:
+            if not in_managed:
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    "Wykryto znacznik END WG-GUI MANAGED bez pasujacego BEGIN.",
+                )
+            in_managed = False
+            continue
+        if in_managed:
+            continue
+        cleaned_lines.append(line)
+
+    if in_managed:
+        raise HelperError(
+            "FORBIDDEN_DIRECTIVE",
+            "Wykryto niedomkniety blok WG-GUI MANAGED.",
+        )
+
+    interface_count = 0
+    peer_count = 0
+    current_section: Optional[str] = None
+    has_ipv4_default_allowed = False
+    extracted_dns: Optional[str] = None
+
+    for line in cleaned_lines:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith(DISABLED_DNS_PREFIX):
+            if current_section == "interface" and extracted_dns is None:
+                rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
+                if "=" in rest:
+                    k, v = rest.split("=", 1)
+                    if k.strip().lower() == "dns":
+                        extracted_dns = _extract_first_ipv4(v)
+            continue
+        if stripped.startswith("#") or stripped.startswith(";"):
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            sec = stripped[1:-1].strip().lower()
+            current_section = sec
+            if sec == "interface":
+                interface_count += 1
+            elif sec == "peer":
+                peer_count += 1
+            continue
+        if "=" not in stripped:
+            continue
+
+        key_raw, val_raw = stripped.split("=", 1)
+        key_low = key_raw.strip().lower()
+        val_clean = val_raw.strip()
+
+        if key_low in FORBIDDEN_CONF_DIRECTIVES:
+            raise HelperError(
+                "FORBIDDEN_DIRECTIVE",
+                f"Zabroniona dyrektywa w pliku .conf: {key_raw.strip()}",
+            )
+
+        if current_section == "interface" and key_low == "dns" and extracted_dns is None:
+            extracted_dns = _extract_first_ipv4(val_clean)
+
+        if current_section == "peer" and key_low == "allowedips":
+            parts = [p.strip() for p in val_clean.split(",")]
+            if "0.0.0.0/0" in parts:
+                has_ipv4_default_allowed = True
+
+    if interface_count != 1:
+        raise HelperError(
+            "INVALID_ARGS",
+            f"Plik .conf musi zawierac dokladnie jedna sekcje [Interface] (znaleziono {interface_count}).",
+        )
+
+    profile_kind = "full_tunnel" if (peer_count == 1 and has_ipv4_default_allowed) else "custom"
+    return ParsedConf(
+        lines=cleaned_lines,
+        profile_kind=profile_kind,
+        peer_count=peer_count,
+        extracted_tunnel_dns=extracted_dns,
+    )
+
+
+def render_managed_conf(
+    parsed: ParsedConf,
+    profile: str,
+    settings: dict[str, Any],
+    helper_path: str,
+) -> str:
+    """Renderuje bezstratny plik .conf z deterministycznym blokiem zarzadzanym."""
+    split_mode = settings["split_mode"]
+    dns_mode = settings["dns_mode"]
+    custom_dns = settings.get("custom_dns")
+    mtu = settings.get("mtu")
+    keepalive = settings.get("persistent_keepalive")
+
+    disable_orig_dns = (split_mode == "only_in_tunnel") or (dns_mode in ("system", "custom"))
+
+    managed_block = [MANAGED_BLOCK_BEGIN]
+    if split_mode == "only_in_tunnel":
+        managed_block.append("Table = off")
+    if dns_mode == "custom" and split_mode != "only_in_tunnel" and custom_dns:
+        managed_block.append(f"DNS = {validate_ipv4(custom_dns, 'custom_dns')}")
+    if mtu is not None:
+        managed_block.append(f"MTU = {int(mtu)}")
+    managed_block.append(f"PostUp = {helper_path} hook-up {profile}")
+    managed_block.append(f"PreDown = {helper_path} hook-down {profile}")
+    managed_block.append(f"PostDown = {helper_path} hook-down {profile}")
+    managed_block.append(MANAGED_BLOCK_END)
+
+    out_lines: list[str] = []
+    current_section: Optional[str] = None
+    managed_inserted = False
+    keepalive_written = False
+
+    def _insert_managed_if_needed() -> None:
+        nonlocal managed_inserted
+        if not managed_inserted:
+            out_lines.extend(managed_block)
+            managed_inserted = True
+
+    for line in parsed.lines:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if current_section == "interface":
+                _insert_managed_if_needed()
+            sec = stripped[1:-1].strip().lower()
+            current_section = sec
+            out_lines.append(line)
+            continue
+
+        if current_section == "interface":
+            if stripped.startswith(DISABLED_DNS_PREFIX):
+                if not disable_orig_dns:
+                    out_lines.append(stripped[len(DISABLED_DNS_PREFIX):])
+                else:
+                    out_lines.append(line)
+                continue
+            if not stripped.startswith("#") and not stripped.startswith(";") and "=" in stripped:
+                key_raw = stripped.split("=", 1)[0].strip().lower()
+                if key_raw == "dns":
+                    if disable_orig_dns:
+                        out_lines.append(f"{DISABLED_DNS_PREFIX}{stripped}")
+                    else:
+                        out_lines.append(line)
+                    continue
+                if key_raw == "mtu" and mtu is not None:
+                    continue
+
+        if current_section == "peer" and keepalive is not None:
+            if not stripped.startswith("#") and not stripped.startswith(";") and "=" in stripped:
+                key_raw = stripped.split("=", 1)[0].strip().lower()
+                if key_raw == "persistentkeepalive":
+                    out_lines.append(f"PersistentKeepalive = {int(keepalive)}")
+                    keepalive_written = True
+                    continue
+
+        out_lines.append(line)
+
+    if current_section == "interface":
+        _insert_managed_if_needed()
+
+    if keepalive is not None and not keepalive_written and parsed.peer_count >= 1:
+        out_lines.append(f"PersistentKeepalive = {int(keepalive)}")
+
+    return "\n".join(out_lines) + "\n"
+
+
+def suggest_profile_name(filename: str, existing: set[str]) -> str:
+    """Generuje deterministyczna, bezpieczna nazwe profilu <= 15 znakow."""
+    stem = filename[:-5] if filename.lower().endswith(".conf") else filename
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", stem).strip("-_").lower()
+    cleaned = re.sub(r"-{2,}", "-", cleaned)
+    if not cleaned or not cleaned[0].isalnum():
+        cleaned = f"wg-{cleaned}" if cleaned else "wg-profile"
+    base = cleaned[:15].rstrip("-_")
+    if not base or base in FORBIDDEN_PROFILE_NAMES:
+        base = "wg-prof"
+
+    candidate = base
+    suffix = 2
+    while candidate in existing or candidate in FORBIDDEN_PROFILE_NAMES or not _PROFILE_RE.match(candidate):
+        tag = f"-{suffix}"
+        candidate = f"{base[: 15 - len(tag)].rstrip('-_')}{tag}"
+        suffix += 1
+    return candidate
+
+
+# ==============================================================================
+# Generator skryptow nftables
+# ==============================================================================
+def build_nft_comment(
+    profile: str,
+    mode: str,
+    kill_switch: bool,
+    block_lan: bool,
+    block_ipv6: bool,
+) -> str:
+    """Buduje komentarz metadanych wg-gui:v1:... dla table inet wg_gui."""
+    return (
+        f"wg-gui:v1:profile={profile}:mode={mode}"
+        f":ks={1 if kill_switch else 0}"
+        f":lan_block={1 if block_lan else 0}"
+        f":ipv6_block={1 if block_ipv6 else 0}"
+    )
+
+
+def parse_nft_comment(comment: str) -> Optional[dict[str, Any]]:
+    """Parsuje komentarz wg-gui:v1:... z table.comment."""
+    match = _NFT_COMMENT_RE.match(comment.strip())
+    if not match:
+        return None
+    return {
+        "profile": match.group(1),
+        "mode": match.group(2),
+        "kill_switch": match.group(3) == "1",
+        "block_lan": match.group(4) == "1",
+        "block_ipv6": match.group(5) == "1",
+    }
+
+
+def build_switching_nft_script(target_profile: str) -> str:
+    """Generuje przejsciowa tabele inet wg_gui (mode=switching) z Kill Switchem."""
+    comment = build_nft_comment(target_profile, "switching", True, False, True)
+    return "\n".join(
+        [
+            "destroy table inet wg_gui",
+            "table inet wg_gui {",
+            f'    comment "{comment}"',
+            "    chain filter_out {",
+            "        type filter hook output priority 0; policy accept;",
+            '        oifname "lo" accept',
+            "        udp sport 68 udp dport 67 accept",
+            f"        meta mark 0x{FWMARK_WG_QUICK:x} accept",
+            "        meta nfproto ipv6 icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, mld2-listener-report } drop",
+            "        meta nfproto ipv6 reject with icmpv6 type admin-prohibited",
+            "        reject with icmp type admin-prohibited",
+            "    }",
+            "    chain filter_in {",
+            "        type filter hook input priority 0; policy accept;",
+            '        iifname "lo" accept',
+            "        ct state established,related accept",
+            "    }",
+            "}",
+            "",
+        ]
+    )
+
+
+def build_nft_script(
+    profile: str,
+    settings: dict[str, Any],
+    split_gid: Optional[int],
+    router_dns: Optional[str],
+    tunnel_dns: Optional[str],
+) -> str:
+    """Generuje kompletny atomowy skrypt nft -f - dla Wariantu A i Wariantu B."""
+    iface = validate_iface_name(profile)
+    split_mode = settings["split_mode"]
+    kill_switch = bool(settings["kill_switch"])
+    block_lan = bool(settings["block_lan"])
+    block_ipv6 = bool(settings["block_ipv6"])
+    block_ipv6_global = bool(settings.get("block_ipv6_global", False))
+
+    lan_set = ", ".join(LAN_NETS)
+    comment = build_nft_comment(
+        profile=iface,
+        mode=split_mode,
+        kill_switch=kill_switch,
+        block_lan=block_lan,
+        block_ipv6=(block_ipv6 or block_ipv6_global),
+    )
+
+    ndp_mld = (
+        "icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, "
+        "nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, "
+        "mld2-listener-report }"
+    )
+
+    route_rules: list[str] = []
+    nat_out_rules: list[str] = []
+    filter_out_rules: list[str] = [
+        'oifname "lo" accept',
+        f'oifname "{iface}" tcp flags syn / syn,rst tcp option maxseg size set rt mtu',
+        f"meta mark 0x{FWMARK_WG_QUICK:x} accept",
+    ]
+    nat_post_rules: list[str] = []
+    filter_in_rules: list[str] = [
+        'iifname "lo" accept',
+        "ct state established,related accept",
+    ]
+
+    if split_mode in ("off", "exclude"):
+        # Wariant A: full tunnel (off) lub exclude
+        if split_mode == "exclude":
+            if split_gid is None:
+                raise HelperError("SPLIT_GROUP_MISSING", "Brak GID grupy wg-split.")
+            route_rules.append(f"meta skgid {int(split_gid)} meta mark set 0x{FWMARK_SPLIT:x}")
+            if router_dns:
+                rdns = validate_ipv4(router_dns, "router_dns")
+                nat_out_rules.append(
+                    f"meta nfproto ipv4 meta mark 0x{FWMARK_SPLIT:x} ip daddr != 127.0.0.0/8 "
+                    f"udp dport 53 dnat ip to {rdns}:53"
+                )
+                nat_out_rules.append(
+                    f"meta nfproto ipv4 meta mark 0x{FWMARK_SPLIT:x} ip daddr != 127.0.0.0/8 "
+                    f"tcp dport 53 dnat ip to {rdns}:53"
+                )
+            nat_post_rules.append(
+                f'meta mark 0x{FWMARK_SPLIT:x} oifname != "lo" oifname != "{iface}" masquerade'
+            )
+
+        filter_out_rules.append("udp sport 68 udp dport 67 accept")
+        if block_lan:
+            filter_out_rules.append("ip daddr $LAN_NETS reject with icmp type admin-prohibited")
+            filter_in_rules.append("ip saddr $LAN_NETS drop")
+        else:
+            filter_out_rules.append("ip daddr $LAN_NETS accept")
+
+        if split_mode == "exclude":
+            filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} accept")
+
+        if block_ipv6 or block_ipv6_global:
+            filter_out_rules.append(f"meta nfproto ipv6 {ndp_mld} drop")
+            filter_out_rules.append("meta nfproto ipv6 reject with icmpv6 type admin-prohibited")
+
+        filter_out_rules.append(f'oifname "{iface}" accept')
+        if kill_switch:
+            filter_out_rules.append("reject with icmp type admin-prohibited")
+
+    elif split_mode == "only_in_tunnel":
+        # Wariant B: tylko wybrane aplikacje (wg-split) w tunelu
+        if split_gid is None:
+            raise HelperError("SPLIT_GROUP_MISSING", "Brak GID grupy wg-split.")
+        route_rules.append(f"meta skgid {int(split_gid)} meta mark set 0x{FWMARK_SPLIT:x}")
+        if tunnel_dns:
+            tdns = validate_ipv4(tunnel_dns, "tunnel_dns")
+            nat_out_rules.append(
+                f"meta nfproto ipv4 meta mark 0x{FWMARK_SPLIT:x} ip daddr != 127.0.0.0/8 "
+                f"udp dport 53 dnat ip to {tdns}:53"
+            )
+            nat_out_rules.append(
+                f"meta nfproto ipv4 meta mark 0x{FWMARK_SPLIT:x} ip daddr != 127.0.0.0/8 "
+                f"tcp dport 53 dnat ip to {tdns}:53"
+            )
+
+        if block_ipv6_global:
+            filter_out_rules.append(f"meta nfproto ipv6 {ndp_mld} drop")
+            filter_out_rules.append("meta nfproto ipv6 reject with icmpv6 type admin-prohibited")
+        elif block_ipv6:
+            filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} meta nfproto ipv6 {ndp_mld} drop")
+            filter_out_rules.append(
+                f"meta mark 0x{FWMARK_SPLIT:x} meta nfproto ipv6 reject with icmpv6 type admin-prohibited"
+            )
+
+        if block_lan:
+            filter_out_rules.append(
+                f"meta mark 0x{FWMARK_SPLIT:x} ip daddr $LAN_NETS reject with icmp type admin-prohibited"
+            )
+            filter_in_rules.append("ip saddr $LAN_NETS drop")
+
+        filter_out_rules.append(f'meta mark 0x{FWMARK_SPLIT:x} oifname "{iface}" accept')
+        if kill_switch:
+            filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} reject with icmp type admin-prohibited")
+
+    else:
+        raise HelperError("INVALID_ARGS", f"Nieznany tryb split_mode: {split_mode!r}")
+
+    def _fmt_chain(name: str, header: str, rules: list[str]) -> list[str]:
+        block = [f"    chain {name} {{", f"        {header}"]
+        for rule in rules:
+            block.append(f"        {rule}")
+        block.append("    }")
+        return block
+
+    lines = [
+        "destroy table inet wg_gui",
+        f"define LAN_NETS = {{ {lan_set} }}",
+        "table inet wg_gui {",
+        f'    comment "{comment}"',
+    ]
+    lines.extend(_fmt_chain("route_out", "type route hook output priority -150; policy accept;", route_rules))
+    lines.extend(_fmt_chain("nat_out", "type nat hook output priority -100; policy accept;", nat_out_rules))
+    lines.extend(_fmt_chain("filter_out", "type filter hook output priority 0; policy accept;", filter_out_rules))
+    lines.extend(_fmt_chain("nat_post", "type nat hook postrouting priority 100; policy accept;", nat_post_rules))
+    lines.extend(_fmt_chain("filter_in", "type filter hook input priority 0; policy accept;", filter_in_rules))
+    lines.append("}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+# ==============================================================================
+# Glowna klasa backendu WgGuiHelper
+# ==============================================================================
+class WgGuiHelper:
+    """Implementacja wszystkich 15 podkomend wg-gui-helper."""
+
+    def __init__(self, env: Optional[HelperEnv] = None) -> None:
+        self.env = env or HelperEnv()
+
+    def _require_root(self) -> None:
+        if self.env.euid_provider() != 0:
+            raise HelperError("PERMISSION_ERROR", "Ta podkomenda wymaga uprawnien roota (euid == 0).")
+
+    @contextlib.contextmanager
+    def _acquire_lock(self, lock_name: str) -> Iterator[None]:
+        ensure_dir(self.env.run_dir, 0o700)
+        lock_path = self.env.run_dir / lock_name
+        try:
+            fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as exc:
+            raise HelperError("LOCK_ERROR", f"Nie mozna otworzyc pliku blokady {lock_path}: {exc}") from exc
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        except OSError as exc:
+            raise HelperError("LOCK_ERROR", f"Blad blokady {lock_path}: {exc}") from exc
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+    def _run_cmd(self, argv: list[str], stdin_text: Optional[str] = None) -> CmdResult:
+        return self.env.cmd_runner(argv, stdin_text)
+
+    def _get_state_gid(self) -> Optional[int]:
+        if not self.env.check_root_owner:
+            return None
+        try:
+            _, gid = resolve_pkexec_user(self.env)
+            return gid
+        except HelperError:
+            if self.env.state_dir.exists():
+                return self.env.state_dir.stat().st_gid
+            return None
+
+    def _ensure_storage_dirs(self) -> Optional[int]:
+        ensure_dir(self.env.wg_dir, 0o700)
+        gid = self._get_state_gid()
+        ensure_dir(self.env.state_dir, 0o750, gid=gid, do_chown=self.env.check_root_owner)
+        ensure_dir(self.env.profiles_dir, 0o750, gid=gid, do_chown=self.env.check_root_owner)
+        return gid
+
+    def _list_active_wg_interfaces(self) -> list[str]:
+        if not self.env.sys_class_net.is_dir():
+            return []
+        result: list[str] = []
+        for entry in sorted(self.env.sys_class_net.iterdir(), key=lambda p: p.name):
+            if is_wireguard_iface(self.env.sys_class_net, entry.name):
+                result.append(entry.name)
+        return result
+
+    def _list_managed_profiles(self) -> list[str]:
+        if not self.env.profiles_dir.is_dir():
+            return []
+        profiles: list[str] = []
+        for entry in sorted(self.env.profiles_dir.iterdir(), key=lambda p: p.name):
+            if entry.is_file() and entry.name.endswith(".json"):
+                profiles.append(entry.name[:-5])
+        return profiles
+
+    def _load_profile_json(self, profile: str) -> dict[str, Any]:
+        path = self.env.profiles_dir / f"{profile}.json"
+        if not path.is_file():
+            raise HelperError("NOT_FOUND", f"Nie znaleziono metadanych profilu: {profile}")
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HelperError("INTERNAL_ERROR", f"Uszkodzony plik metadanych profilu {profile}: {exc}") from exc
+
+    def _save_profile_json(self, profile: str, data: dict[str, Any], gid: Optional[int]) -> None:
+        # Gwarancja braku sekretow w metadanych
+        forbidden_secret_keys = {"privatekey", "presharedkey", "conf_text", "raw_conf"}
+        for key in data:
+            if key.lower() in forbidden_secret_keys:
+                raise HelperError("INTERNAL_ERROR", f"Proba zapisu sekretu {key!r} do metadanych profilu.")
+        path = self.env.profiles_dir / f"{profile}.json"
+        atomic_write_file(
+            path,
+            json.dumps(data, indent=2, sort_keys=False) + "\n",
+            0o640,
+            gid=gid,
+            do_chown=self.env.check_root_owner,
+        )
+
+    def _load_manifest(self) -> dict[str, Any]:
+        if not self.env.manifest_file.is_file():
+            return {"schema_version": 1, "next_step_id": 1, "entries": []}
+        try:
+            data = json.loads(self.env.manifest_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HelperError("INTERNAL_ERROR", f"Uszkodzony plik manifest.json: {exc}") from exc
+        if "entries" not in data or "next_step_id" not in data:
+            raise HelperError("INTERNAL_ERROR", "Niekompletna struktura manifest.json.")
+        return data
+
+    def _append_manifest(
+        self,
+        profile: str,
+        action: str,
+        backup_file: Optional[str],
+        profile_json_snapshot: Optional[dict[str, Any]],
+        note: str,
+        gid: Optional[int],
+    ) -> int:
+        manifest = self._load_manifest()
+        step_id = int(manifest["next_step_id"])
+        manifest["next_step_id"] = step_id + 1
+        manifest["entries"].append(
+            {
+                "step_id": step_id,
+                "timestamp": self.env.now_fn(),
+                "profile": profile,
+                "action": action,
+                "backup_file": backup_file,
+                "profile_json_snapshot": profile_json_snapshot,
+                "note": note,
+            }
+        )
+        atomic_write_file(
+            self.env.manifest_file,
+            json.dumps(manifest, indent=2) + "\n",
+            0o640,
+            gid=gid,
+            do_chown=self.env.check_root_owner,
+        )
+        return step_id
+
+    def _enforce_backup_retention(self, profile: str) -> None:
+        prefix = f"{profile}.conf.VPNbak"
+        step_files: list[tuple[int, Path]] = []
+        if not self.env.wg_dir.is_dir():
+            return
+        for entry in self.env.wg_dir.iterdir():
+            if not entry.name.startswith(prefix):
+                continue
+            suffix = entry.name[len(prefix):]
+            if suffix == "0":
+                # .VPNbak0 jest nienaruszalne
+                continue
+            if suffix.isdigit():
+                step_files.append((int(suffix), entry))
+        step_files.sort(key=lambda item: item[0])
+        while len(step_files) > MAX_STEP_BACKUPS:
+            _, oldest = step_files.pop(0)
+            with contextlib.suppress(OSError):
+                oldest.unlink()
+
+    def _check_no_unmanaged_wg_active(self) -> None:
+        active = self._list_active_wg_interfaces()
+        managed = set(self._list_managed_profiles())
+        unmanaged = [iface for iface in active if iface not in managed]
+        if unmanaged:
+            raise HelperError(
+                "UNMANAGED_WG_ACTIVE",
+                f"Wykryto aktywny niezarzadzany interfejs WireGuard: {', '.join(unmanaged)}",
+            )
+
+    def _normalize_settings(
+        self,
+        profile: str,
+        profile_kind: str,
+        extracted_dns: Optional[str],
+        raw_settings: dict[str, Any],
+        original_filename: Optional[str] = None,
+        existing: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        base: dict[str, Any] = {
+            "schema_version": 1,
+            "profile": profile,
+            "original_filename": original_filename if original_filename is not None else (
+                existing.get("original_filename") if existing else None
+            ),
+            "profile_kind": profile_kind,
+            "kill_switch": True,
+            "block_ipv6": True,
+            "block_ipv6_global": False,
+            "block_lan": False,
+            "split_mode": "off",
+            "dns_mode": "tunnel",
+            "tunnel_dns": extracted_dns,
+            "custom_dns": None,
+            "fallback_dns": None,
+            "mtu": None,
+            "persistent_keepalive": None,
+            "updated_at": self.env.now_fn(),
+        }
+        if existing:
+            for k in (
+                "kill_switch",
+                "block_ipv6",
+                "block_ipv6_global",
+                "block_lan",
+                "split_mode",
+                "dns_mode",
+                "tunnel_dns",
+                "custom_dns",
+                "fallback_dns",
+                "mtu",
+                "persistent_keepalive",
+            ):
+                if k in existing:
+                    base[k] = existing[k]
+            if extracted_dns is not None:
+                base["tunnel_dns"] = extracted_dns
+
+        for bool_key in ("kill_switch", "block_ipv6", "block_ipv6_global", "block_lan"):
+            if bool_key in raw_settings:
+                if not isinstance(raw_settings[bool_key], bool):
+                    raise HelperError("INVALID_ARGS", f"Pole {bool_key} musi byc typu bool.")
+                base[bool_key] = raw_settings[bool_key]
+
+        if "split_mode" in raw_settings:
+            sm = raw_settings["split_mode"]
+            if sm not in VALID_SPLIT_MODES:
+                raise HelperError("INVALID_ARGS", f"Niepoprawny split_mode: {sm!r}")
+            base["split_mode"] = sm
+
+        if profile_kind == "custom" and base["split_mode"] != "off":
+            raise HelperError(
+                "INVALID_ARGS",
+                "Split Tunneling jest zablokowany dla profili niestandardowych (custom).",
+            )
+
+        if "dns_mode" in raw_settings:
+            dm = raw_settings["dns_mode"]
+            if dm not in VALID_DNS_MODES:
+                raise HelperError("INVALID_ARGS", f"Niepoprawny dns_mode: {dm!r}")
+            base["dns_mode"] = dm
+
+        for ip_key in ("tunnel_dns", "custom_dns", "fallback_dns"):
+            if ip_key in raw_settings:
+                val = raw_settings[ip_key]
+                base[ip_key] = None if val is None else validate_ipv4(val, ip_key)
+
+        if base["dns_mode"] == "custom" and not base["custom_dns"]:
+            raise HelperError("INVALID_ARGS", "Tryb dns_mode='custom' wymaga poprawnego pola custom_dns.")
+
+        if "mtu" in raw_settings:
+            val = raw_settings["mtu"]
+            if val is None:
+                base["mtu"] = None
+            else:
+                if not isinstance(val, int) or isinstance(val, bool) or not (1280 <= val <= 1500):
+                    raise HelperError("INVALID_ARGS", "Pole mtu musi byc liczba calkowita z zakresu 1280..1500.")
+                base["mtu"] = val
+
+        if "persistent_keepalive" in raw_settings:
+            val = raw_settings["persistent_keepalive"]
+            if val is None:
+                base["persistent_keepalive"] = None
+            else:
+                if not isinstance(val, int) or isinstance(val, bool) or not (0 <= val <= 65535):
+                    raise HelperError(
+                        "INVALID_ARGS",
+                        "Pole persistent_keepalive musi byc liczba calkowita z zakresu 0..65535.",
+                    )
+                base["persistent_keepalive"] = val
+
+        base["updated_at"] = self.env.now_fn()
+        return base
+
+    # --------------------------------------------------------------------------
+    # Detekcja WAN, DNS, rp_filter, nft status
+    # --------------------------------------------------------------------------
+    def _detect_wan_and_gateway(self) -> tuple[str, Optional[str]]:
+        res = self._run_cmd(["ip", "-4", "route", "show", "default"])
+        if res.returncode != 0:
+            raise HelperError("INTERNAL_ERROR", f"Blad odczytu trasy domyslnej: {res.stderr.strip()}")
+        for line in res.stdout.splitlines():
+            tokens = line.split()
+            if "dev" in tokens:
+                dev_idx = tokens.index("dev")
+                if dev_idx + 1 < len(tokens):
+                    wan_dev = validate_iface_name(tokens[dev_idx + 1])
+                    gw: Optional[str] = None
+                    if "via" in tokens:
+                        via_idx = tokens.index("via")
+                        if via_idx + 1 < len(tokens):
+                            with contextlib.suppress(HelperError):
+                                gw = validate_ipv4(tokens[via_idx + 1], "gateway")
+                    return wan_dev, gw
+        raise HelperError("INTERNAL_ERROR", "Nie wykryto domyslnego interfejsu wyjsciowego WAN.")
+
+    def _detect_router_dns(
+        self,
+        gateway: Optional[str],
+        tunnel_dns: Optional[str],
+        fallback_dns: Optional[str],
+    ) -> Optional[str]:
+        candidates: list[str] = []
+
+        nm_res = self._run_cmd(["nmcli", "-t", "-f", "IP4.DNS", "device", "show"])
+        if nm_res.returncode == 0:
+            for line in nm_res.stdout.splitlines():
+                if ":" in line:
+                    candidates.append(line.split(":", 1)[1].strip())
+
+        if self.env.nm_resolv_conf.is_file():
+            with contextlib.suppress(OSError):
+                for line in self.env.nm_resolv_conf.read_text(encoding="utf-8", errors="replace").splitlines():
+                    stripped = line.strip()
+                    if stripped.startswith("nameserver "):
+                        candidates.append(stripped.split(None, 1)[1].strip())
+
+        if gateway:
+            candidates.append(gateway)
+        if fallback_dns:
+            candidates.append(fallback_dns)
+
+        for cand in candidates:
+            try:
+                addr = ipaddress.IPv4Address(cand)
+            except ValueError:
+                continue
+            if addr.is_loopback:
+                continue
+            if tunnel_dns and str(addr) == tunnel_dns:
+                continue
+            return str(addr)
+        return None
+
+    def _resolve_tunnel_dns(self, profile: str, settings: dict[str, Any]) -> Optional[str]:
+        if settings.get("dns_mode") == "custom" and settings.get("custom_dns"):
+            return validate_ipv4(settings["custom_dns"], "custom_dns")
+        if settings.get("tunnel_dns"):
+            return validate_ipv4(settings["tunnel_dns"], "tunnel_dns")
+        # Fallback: parsuj # WG-GUI-DISABLED-DNS: z pliku .conf
+        conf_path = self.env.wg_dir / f"{profile}.conf"
+        if conf_path.exists():
+            raw = safe_read_root_file(conf_path, self.env)
+            for line in raw.splitlines():
+                stripped = line.strip()
+                if stripped.startswith(DISABLED_DNS_PREFIX):
+                    rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
+                    if "=" in rest:
+                        k, v = rest.split("=", 1)
+                        if k.strip().lower() == "dns":
+                            found = _extract_first_ipv4(v)
+                            if found:
+                                return found
+        return None
+
+    def _set_rp_filter_loose(self, dev: str) -> None:
+        iface = validate_iface_name(dev)
+        ensure_dir(self.env.run_dir, 0o700)
+        state_file = self.env.run_dir / f"rp_filter_{iface}.json"
+        if not state_file.exists():
+            cur_res = self._run_cmd(["sysctl", "-n", f"net.ipv4.conf.{iface}.rp_filter"])
+            if cur_res.returncode != 0:
+                raise HelperError("INTERNAL_ERROR", f"Blad odczytu rp_filter dla {iface}: {cur_res.stderr.strip()}")
+            try:
+                orig_val = int(cur_res.stdout.strip())
+            except ValueError as exc:
+                raise HelperError("INTERNAL_ERROR", f"Niepoprawna wartosc rp_filter dla {iface}.") from exc
+            payload = {
+                "iface": iface,
+                "original_value": orig_val,
+                "saved_at": self.env.now_fn(),
+            }
+            atomic_write_file(state_file, json.dumps(payload, indent=2) + "\n", 0o600)
+
+        set_res = self._run_cmd(["sysctl", "-w", f"net.ipv4.conf.{iface}.rp_filter=2"])
+        if set_res.returncode != 0:
+            raise HelperError("INTERNAL_ERROR", f"Blad ustawienia rp_filter=2 dla {iface}: {set_res.stderr.strip()}")
+
+    def _restore_all_rp_filters(self, warnings: Optional[list[str]] = None) -> list[str]:
+        restored: list[str] = []
+        if not self.env.run_dir.is_dir():
+            return restored
+        for entry in sorted(self.env.run_dir.glob("rp_filter_*.json")):
+            try:
+                raw = safe_read_root_file(entry, self.env)
+                data = json.loads(raw)
+                iface = validate_iface_name(data["iface"])
+                orig_val = int(data["original_value"])
+                res = self._run_cmd(["sysctl", "-w", f"net.ipv4.conf.{iface}.rp_filter={orig_val}"])
+                if res.returncode != 0 and warnings is not None:
+                    warnings.append(f"rp_filter restore failed for {iface}: {res.stderr.strip()}")
+                else:
+                    restored.append(iface)
+            except Exception as exc:
+                if warnings is not None:
+                    warnings.append(f"rp_filter state error ({entry.name}): {exc}")
+            finally:
+                with contextlib.suppress(OSError):
+                    entry.unlink()
+        return restored
+
+    def _cleanup_split_routing(self, warnings: Optional[list[str]] = None) -> None:
+        # Usuwanie w petli wszystkich regul ip -4 oraz ip -6 dla fwmark 0x100
+        for family in ("-4", "-6"):
+            for _ in range(16):
+                list_res = self._run_cmd(["ip", family, "rule", "show"])
+                if list_res.returncode != 0:
+                    if warnings is not None and family == "-4":
+                        warnings.append(f"ip {family} rule show failed: {list_res.stderr.strip()}")
+                    break
+                if f"0x{FWMARK_SPLIT:x}" not in list_res.stdout and f"fwmark {FWMARK_SPLIT}" not in list_res.stdout:
+                    break
+                del_res = self._run_cmd(["ip", family, "rule", "del", "fwmark", f"0x{FWMARK_SPLIT:x}"])
+                if del_res.returncode != 0:
+                    break
+
+        # Czyszczenie ewentualnych dodatkowych regul kierujacych do tablicy 51825
+        for _ in range(8):
+            del_tbl = self._run_cmd(["ip", "-4", "rule", "del", "lookup", str(SPLIT_ROUTE_TABLE)])
+            if del_tbl.returncode != 0:
+                break
+
+        flush_res = self._run_cmd(["ip", "-4", "route", "flush", "table", str(SPLIT_ROUTE_TABLE)])
+        if flush_res.returncode != 0 and warnings is not None:
+            warnings.append(f"ip route flush table {SPLIT_ROUTE_TABLE} warning: {flush_res.stderr.strip()}")
+
+    def _read_nft_status(self) -> tuple[bool, Optional[dict[str, Any]]]:
+        res = self._run_cmd(["nft", "-j", "list", "table", "inet", "wg_gui"])
+        if res.returncode != 0:
+            return False, None
+        try:
+            parsed = json.loads(res.stdout)
+        except json.JSONDecodeError:
+            return True, None
+        for item in parsed.get("nftables", []):
+            tbl = item.get("table")
+            if tbl and tbl.get("name") == "wg_gui":
+                comment = tbl.get("comment")
+                if isinstance(comment, str):
+                    return True, parse_nft_comment(comment)
+        return True, None
+
+    def _parse_wg_dump(self, profile: str) -> Optional[dict[str, Any]]:
+        res = self._run_cmd(["wg", "show", profile, "dump"])
+        if res.returncode != 0:
+            return None
+        lines = [ln for ln in res.stdout.splitlines() if ln.strip()]
+        if not lines:
+            return None
+        # Pierwsza linia: interface (private_key, public_key, listen_port, fwmark) - NIE zwracamy private_key!
+        iface_parts = lines[0].split("\t")
+        listen_port = int(iface_parts[2]) if len(iface_parts) > 2 and iface_parts[2].isdigit() else 0
+        peers: list[dict[str, Any]] = []
+        for peer_line in lines[1:]:
+            parts = peer_line.split("\t")
+            if len(parts) < 8:
+                continue
+            # Pomijamy preshared_key (parts[1])!
+            peers.append(
+                {
+                    "public_key": parts[0],
+                    "endpoint": None if parts[2] == "(none)" else parts[2],
+                    "allowed_ips": parts[3],
+                    "latest_handshake": int(parts[4]) if parts[4].isdigit() else 0,
+                    "transfer_rx": int(parts[5]) if parts[5].isdigit() else 0,
+                    "transfer_tx": int(parts[6]) if parts[6].isdigit() else 0,
+                    "persistent_keepalive": parts[7],
+                }
+            )
+        return {"listen_port": listen_port, "peers": peers}
+
+    def _get_autostart_profile(self, managed_profiles: list[str]) -> Optional[str]:
+        for prof in managed_profiles:
+            res = self._run_cmd(["systemctl", "is-enabled", f"wg-quick@{prof}"])
+            if res.returncode == 0 and res.stdout.strip() == "enabled":
+                return prof
+        return None
+
+    # --------------------------------------------------------------------------
+    # Podkomendy (15)
+    # --------------------------------------------------------------------------
+    def cmd_version(self, args: list[str]) -> dict[str, Any]:
+        if args:
+            raise HelperError("INVALID_ARGS", "Podkomenda version nie przyjmuje argumentow.")
+        return {
+            "api_version": HELPER_API_VERSION,
+            "helper_path": self.env.helper_path,
+        }
+
+    def cmd_status(self, args: list[str]) -> dict[str, Any]:
+        if len(args) > 1:
+            raise HelperError("INVALID_ARGS", "Uzycie: status [profil]")
+        target_profile: Optional[str] = None
+        if len(args) == 1 and args[0] != "":
+            target_profile = validate_profile_name(args[0], self.env.sys_class_net, check_iface_conflict=False)
+
+        active = self._list_active_wg_interfaces()
+        managed = self._list_managed_profiles()
+        managed_set = set(managed)
+        unmanaged_wg_active = any(iface not in managed_set for iface in active)
+
+        nft_present, nft_meta = self._read_nft_status()
+        active_managed = [iface for iface in active if iface in managed_set]
+        nft_rule_loss_detected = bool(active_managed and not nft_present)
+
+        autostart_profile = self._get_autostart_profile(managed)
+        convenient_mode = self.env.sudoers_file.is_file()
+
+        profile_detail: Optional[dict[str, Any]] = None
+        if target_profile is not None:
+            meta = self._load_profile_json(target_profile)
+            wg_stats = self._parse_wg_dump(target_profile) if target_profile in active else None
+            profile_detail = {
+                "settings": meta,
+                "active": target_profile in active,
+                "wg_stats": wg_stats,
+            }
+
+        return {
+            "active_interfaces": active,
+            "managed_profiles": managed,
+            "nft_table_present": nft_present,
+            "nft_rule_loss_detected": nft_rule_loss_detected,
+            "nft_meta": nft_meta,
+            "unmanaged_wg_active": unmanaged_wg_active,
+            "autostart_profile": autostart_profile,
+            "convenient_mode": convenient_mode,
+            "profile_detail": profile_detail,
+        }
+
+    def cmd_up(self, args: list[str]) -> dict[str, Any]:
+        if len(args) != 1:
+            raise HelperError("INVALID_ARGS", "Uzycie: up <profil>")
+        profile = validate_profile_name(args[0], self.env.sys_class_net)
+        self._check_no_unmanaged_wg_active()
+        self._load_profile_json(profile)
+
+        res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
+        if res.returncode != 0:
+            raise HelperError("SYSTEMCTL_ERROR", f"Blad startu wg-quick@{profile}: {res.stderr.strip()}")
+        return {"profile": profile, "active": True}
+
+    def cmd_down(self, args: list[str]) -> dict[str, Any]:
+        if len(args) != 1:
+            raise HelperError("INVALID_ARGS", "Uzycie: down <profil>")
+        profile = validate_profile_name(args[0], self.env.sys_class_net, check_iface_conflict=False)
+        res = self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
+        if res.returncode != 0:
+            raise HelperError("SYSTEMCTL_ERROR", f"Blad zatrzymania wg-quick@{profile}: {res.stderr.strip()}")
+        return {"profile": profile, "active": False}
+
+    def cmd_switch(self, args: list[str]) -> dict[str, Any]:
+        if len(args) != 1:
+            raise HelperError("INVALID_ARGS", "Uzycie: switch <nowy_profil>")
+        target = validate_profile_name(args[0], self.env.sys_class_net)
+        self._check_no_unmanaged_wg_active()
+        self._load_profile_json(target)
+
+        active = self._list_active_wg_interfaces()
+        managed = set(self._list_managed_profiles())
+        active_managed = [iface for iface in active if iface in managed]
+        previous = active_managed[0] if active_managed else None
+
+        need_switching_ks = False
+        for old_prof in active_managed:
+            with contextlib.suppress(HelperError):
+                if self._load_profile_json(old_prof).get("kill_switch", False):
+                    need_switching_ks = True
+
+        ensure_dir(self.env.run_dir, 0o700)
+        switching_loaded = False
+        try:
+            if need_switching_ks:
+                sw_script = build_switching_nft_script(target)
+                nft_res = self._run_cmd(["nft", "-f", "-"], stdin_text=sw_script)
+                if nft_res.returncode != 0:
+                    raise HelperError("NFT_ERROR", f"Blad ladowania przejsciowego Kill Switch: {nft_res.stderr.strip()}")
+                switching_loaded = True
+                sw_payload = {
+                    "pid": self.env.pid_provider(),
+                    "timestamp": self.env.now_fn(),
+                    "target_profile": target,
+                }
+                atomic_write_file(self.env.switching_file, json.dumps(sw_payload) + "\n", 0o600)
+
+            for old_prof in active_managed:
+                if old_prof == target:
+                    continue
+                stop_res = self._run_cmd(["systemctl", "stop", f"wg-quick@{old_prof}"])
+                if stop_res.returncode != 0:
+                    raise HelperError("SYSTEMCTL_ERROR", f"Blad zatrzymania {old_prof}: {stop_res.stderr.strip()}")
+
+            start_res = self._run_cmd(["systemctl", "start", f"wg-quick@{target}"])
+            if start_res.returncode != 0:
+                raise HelperError("SYSTEMCTL_ERROR", f"Blad uruchomienia {target}: {start_res.stderr.strip()}")
+        except Exception:
+            if switching_loaded:
+                self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
+            raise
+        finally:
+            with contextlib.suppress(OSError):
+                self.env.switching_file.unlink()
+
+        return {"previous_profile": previous, "active_profile": target}
+
+    def cmd_reapply(self, args: list[str]) -> dict[str, Any]:
+        if len(args) != 1:
+            raise HelperError("INVALID_ARGS", "Uzycie: reapply <profil>")
+        profile = validate_profile_name(args[0], self.env.sys_class_net)
+        self._load_profile_json(profile)
+        self._apply_hook_up_internal(profile)
+        return {"profile": profile, "reapplied": True}
+
+    def _apply_hook_up_internal(self, profile: str) -> dict[str, Any]:
+        settings = self._load_profile_json(profile)
+        split_mode = settings["split_mode"]
+
+        split_gid: Optional[int] = None
+        if split_mode in ("exclude", "only_in_tunnel"):
+            try:
+                split_gid = int(self.env.group_lookup("wg-split").gr_gid)
+            except KeyError as exc:
+                raise HelperError(
+                    "SPLIT_GROUP_MISSING",
+                    "Grupa systemowa 'wg-split' nie istnieje (wymagana dla Split Tunnelingu).",
+                ) from exc
+
+        wan_dev, gateway = self._detect_wan_and_gateway()
+        tunnel_dns = self._resolve_tunnel_dns(profile, settings)
+        router_dns: Optional[str] = None
+        warnings: list[str] = []
+
+        if split_mode == "exclude":
+            router_dns = self._detect_router_dns(gateway, tunnel_dns, settings.get("fallback_dns"))
+            if router_dns is None:
+                warnings.append("Nie wykryto router_dns dla trybu exclude - pominieto DNAT DNS.")
+        elif split_mode == "only_in_tunnel":
+            if tunnel_dns is None:
+                raise HelperError(
+                    "INVALID_ARGS",
+                    "Brak poprawnego adresu TUNNEL_DNS dla trybu only_in_tunnel.",
+                )
+
+        nft_script = build_nft_script(
+            profile=profile,
+            settings=settings,
+            split_gid=split_gid,
+            router_dns=router_dns,
+            tunnel_dns=tunnel_dns,
+        )
+
+        nft_res = self._run_cmd(["nft", "-f", "-"], stdin_text=nft_script)
+        if nft_res.returncode != 0:
+            raise HelperError("NFT_ERROR", f"Blad ladowania regul nftables: {nft_res.stderr.strip()}")
+
+        # Transakcyjny rollback po zaladowaniu nft -f -
+        try:
+            if split_mode == "exclude":
+                r4 = self._run_cmd(
+                    ["ip", "-4", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", "main", "pref", "100"]
+                )
+                if r4.returncode != 0:
+                    raise HelperError("INTERNAL_ERROR", f"Blad ip -4 rule add: {r4.stderr.strip()}")
+                # Poprawka B: best-effort ip -6 rule w exclude
+                r6 = self._run_cmd(
+                    ["ip", "-6", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", "main", "pref", "100"]
+                )
+                if r6.returncode != 0:
+                    warnings.append(f"ip -6 rule add best-effort skipped: {r6.stderr.strip()}")
+
+            elif split_mode == "only_in_tunnel":
+                rt1 = self._run_cmd(
+                    ["ip", "-4", "route", "replace", "default", "dev", profile, "table", str(SPLIT_ROUTE_TABLE), "metric", "100"]
+                )
+                if rt1.returncode != 0:
+                    raise HelperError("INTERNAL_ERROR", f"Blad dodania trasy domyslnej w tabeli 51825: {rt1.stderr.strip()}")
+                rt2 = self._run_cmd(
+                    ["ip", "-4", "route", "replace", "blackhole", "default", "table", str(SPLIT_ROUTE_TABLE), "metric", "1000"]
+                )
+                if rt2.returncode != 0:
+                    raise HelperError("INTERNAL_ERROR", f"Blad dodania trasy blackhole w tabeli 51825: {rt2.stderr.strip()}")
+                for rule_argv in (
+                    ["ip", "-4", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "100"],
+                    ["ip", "-4", "rule", "add", "from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"],
+                ):
+                    rr = self._run_cmd(rule_argv)
+                    if rr.returncode != 0:
+                        raise HelperError("INTERNAL_ERROR", f"Blad dodania reguly ip rule: {rr.stderr.strip()}")
+
+            # rp_filter=2 wylacznie na <iface> i <wan_dev>
+            self._set_rp_filter_loose(profile)
+            if wan_dev != profile:
+                self._set_rp_filter_loose(wan_dev)
+
+        except Exception:
+            # Rollback wszystkiego
+            self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
+            self._cleanup_split_routing()
+            self._restore_all_rp_filters()
+            raise
+
+        result: dict[str, Any] = {
+            "profile": profile,
+            "wan_dev": wan_dev,
+            "split_mode": split_mode,
+            "nft_loaded": True,
+        }
+        if warnings:
+            result["warnings"] = warnings
+        return result
+
+    def cmd_hook_up(self, args: list[str]) -> dict[str, Any]:
+        if len(args) != 1:
+            raise HelperError("INVALID_ARGS", "Uzycie: hook-up <profil>")
+        profile = validate_profile_name(args[0], self.env.sys_class_net, check_iface_conflict=False)
+        return self._apply_hook_up_internal(profile)
+
+    def cmd_hook_down(self, args: list[str]) -> dict[str, Any]:
+        warnings: list[str] = []
+        profile = args[0] if args else ""
+        switching = False
+        nft_removed = False
+
+        if self.env.switching_file.exists():
+            try:
+                raw_sw = safe_read_root_file(self.env.switching_file, self.env)
+                sw_data = json.loads(raw_sw)
+                if isinstance(sw_data, dict) and "pid" in sw_data:
+                    switching = True
+            except Exception as exc:
+                warnings.append(f"Niepoprawny plik switching (ignorowany): {exc}")
+
+        if not switching:
+            try:
+                res = self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
+                if res.returncode == 0:
+                    nft_removed = True
+                else:
+                    warnings.append(f"nft destroy table failed: {res.stderr.strip()}")
+            except Exception as exc:
+                warnings.append(f"nft destroy exception: {exc}")
+
+        try:
+            self._cleanup_split_routing(warnings=warnings)
+        except Exception as exc:
+            warnings.append(f"cleanup_split_routing exception: {exc}")
+
+        try:
+            self._restore_all_rp_filters(warnings=warnings)
+        except Exception as exc:
+            warnings.append(f"restore_rp_filters exception: {exc}")
+
+        return {
+            "profile": profile,
+            "switching": switching,
+            "nft_removed": nft_removed,
+            "warnings": warnings,
+        }
+
+    def cmd_save(self, args: list[str], stdin_text: str) -> dict[str, Any]:
+        if len(args) != 1:
+            raise HelperError("INVALID_ARGS", "Uzycie: save <profil>")
+        profile = validate_profile_name(args[0], self.env.sys_class_net)
+        gid = self._ensure_storage_dirs()
+
+        try:
+            payload = json.loads(stdin_text) if stdin_text.strip() else {}
+        except json.JSONDecodeError as exc:
+            raise HelperError("INVALID_ARGS", f"Niepoprawny JSON na stdin: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise HelperError("INVALID_ARGS", "Wejscie stdin musi byc obiektem JSON.")
+
+        is_import = bool(payload.get("is_import", False))
+        conf_path = self.env.wg_dir / f"{profile}.conf"
+        existing_meta: Optional[dict[str, Any]] = None
+        prev_conf_raw: Optional[str] = None
+
+        if is_import:
+            raw_conf = payload.get("conf_text")
+            if not isinstance(raw_conf, str) or not raw_conf.strip():
+                raise HelperError("INVALID_ARGS", "Import wymaga niepustego pola conf_text.")
+            if conf_path.exists():
+                raise HelperError("INVALID_ARGS", f"Profil {profile!r} juz istnieje.")
+            orig_filename = payload.get("original_filename")
+        else:
+            prev_conf_raw = safe_read_root_file(conf_path, self.env)
+            raw_conf = prev_conf_raw
+            existing_meta = self._load_profile_json(profile)
+            orig_filename = None
+
+        parsed = parse_and_validate_conf(raw_conf)
+        raw_settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else payload
+        profile_meta = self._normalize_settings(
+            profile=profile,
+            profile_kind=parsed.profile_kind,
+            extracted_dns=parsed.extracted_tunnel_dns,
+            raw_settings=raw_settings,
+            original_filename=orig_filename,
+            existing=existing_meta,
+        )
+
+        rendered_conf = render_managed_conf(parsed, profile, profile_meta, self.env.helper_path)
+
+        manifest = self._load_manifest()
+        next_step = int(manifest["next_step_id"])
+        backup_name: Optional[str] = None
+
+        if is_import:
+            backup_name = f"{profile}.conf.VPNbak0"
+            atomic_write_file(self.env.wg_dir / backup_name, raw_conf, 0o600)
+        elif prev_conf_raw is not None:
+            backup_name = f"{profile}.conf.VPNbak{next_step}"
+            atomic_write_file(self.env.wg_dir / backup_name, prev_conf_raw, 0o600)
+
+        atomic_write_file(conf_path, rendered_conf, 0o600)
+        self._save_profile_json(profile, profile_meta, gid)
+        step_id = self._append_manifest(
+            profile=profile,
+            action="import" if is_import else "save",
+            backup_file=backup_name,
+            profile_json_snapshot=existing_meta,
+            note=f"{'Import' if is_import else 'Save'} profile {profile}",
+            gid=gid,
+        )
+        self._enforce_backup_retention(profile)
+
+        return {
+            "profile": profile,
+            "step_id": step_id,
+            "backup_file": backup_name,
+            "profile_json": profile_meta,
+        }
+
+    def cmd_adopt(self, args: list[str], stdin_text: str) -> dict[str, Any]:
+        if not args:
+            raise HelperError("INVALID_ARGS", "Uzycie: adopt scan | adopt import <profil>")
+        sub = args[0]
+
+        if sub == "scan":
+            if len(args) != 1:
+                raise HelperError("INVALID_ARGS", "Uzycie: adopt scan")
+            managed = set(self._list_managed_profiles())
+            used_names = set(managed)
+            unmanaged_files: list[dict[str, Any]] = []
+            if self.env.wg_dir.is_dir():
+                for entry in sorted(self.env.wg_dir.iterdir(), key=lambda p: p.name):
+                    if not entry.name.endswith(".conf"):
+                        continue
+                    stem = entry.name[:-5]
+                    if stem in managed:
+                        continue
+                    try:
+                        raw = safe_read_root_file(entry, self.env)
+                        parsed = parse_and_validate_conf(raw)
+                        has_forbidden = False
+                        p_kind = parsed.profile_kind
+                    except HelperError as exc:
+                        has_forbidden = exc.error_code == "FORBIDDEN_DIRECTIVE"
+                        p_kind = "custom"
+                    valid_name = bool(_PROFILE_RE.match(stem) and stem.lower() not in FORBIDDEN_PROFILE_NAMES)
+                    suggested = suggest_profile_name(entry.name, used_names)
+                    used_names.add(suggested)
+                    unmanaged_files.append(
+                        {
+                            "name": entry.name,
+                            "valid_name": valid_name,
+                            "profile_kind": p_kind,
+                            "has_forbidden": has_forbidden,
+                            "suggested_profile": suggested,
+                        }
+                    )
+            return {"unmanaged_files": unmanaged_files}
+
+        if sub == "import":
+            if len(args) != 2:
+                raise HelperError("INVALID_ARGS", "Uzycie: adopt import <profil>")
+            profile = validate_profile_name(args[1], self.env.sys_class_net)
+            gid = self._ensure_storage_dirs()
+
+            try:
+                payload = json.loads(stdin_text) if stdin_text.strip() else {}
+            except json.JSONDecodeError as exc:
+                raise HelperError("INVALID_ARGS", f"Niepoprawny JSON na stdin: {exc}") from exc
+            if not isinstance(payload, dict) or "source_filename" not in payload:
+                raise HelperError("INVALID_ARGS", "adopt import wymaga pola source_filename na stdin.")
+
+            source_filename = validate_source_filename(payload["source_filename"])
+            source_path = self.env.wg_dir / source_filename
+            raw_conf = safe_read_root_file(source_path, self.env)
+            parsed = parse_and_validate_conf(raw_conf)
+
+            raw_settings = payload.get("settings") or {}
+            if not isinstance(raw_settings, dict):
+                raise HelperError("INVALID_ARGS", "Pole settings musi byc obiektem JSON lub null.")
+
+            profile_meta = self._normalize_settings(
+                profile=profile,
+                profile_kind=parsed.profile_kind,
+                extracted_dns=parsed.extracted_tunnel_dns,
+                raw_settings=raw_settings,
+                original_filename=source_filename,
+                existing=None,
+            )
+
+            rendered_conf = render_managed_conf(parsed, profile, profile_meta, self.env.helper_path)
+            backup_name = f"{profile}.conf.VPNbak0"
+            atomic_write_file(self.env.wg_dir / backup_name, raw_conf, 0o600)
+            atomic_write_file(self.env.wg_dir / f"{profile}.conf", rendered_conf, 0o600)
+            self._save_profile_json(profile, profile_meta, gid)
+            step_id = self._append_manifest(
+                profile=profile,
+                action="adopt",
+                backup_file=backup_name,
+                profile_json_snapshot=None,
+                note=f"Adopted {source_filename} as {profile}",
+                gid=gid,
+            )
+            return {
+                "profile": profile,
+                "profile_kind": parsed.profile_kind,
+                "step_id": step_id,
+                "backup_file": backup_name,
+            }
+
+        raise HelperError("INVALID_ARGS", f"Nieznana podopcja adopt: {sub!r}")
+
+    def cmd_delete(self, args: list[str]) -> dict[str, Any]:
+        if len(args) != 2 or args[1] not in ("archive", "purge"):
+            raise HelperError("INVALID_ARGS", "Uzycie: delete <profil> <archive|purge>")
+        profile = validate_profile_name(args[0], self.env.sys_class_net, check_iface_conflict=False)
+        mode = args[1]
+        gid = self._ensure_storage_dirs()
+
+        existing_meta = self._load_profile_json(profile)
+
+        # Zatrzymaj profil i wylacz autostart jesli aktywny/wlaczony
+        if profile in self._list_active_wg_interfaces():
+            self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
+        self._run_cmd(["systemctl", "disable", f"wg-quick@{profile}"])
+
+        related_files = [
+            p
+            for p in sorted(self.env.wg_dir.iterdir(), key=lambda x: x.name)
+            if p.name == f"{profile}.conf" or p.name.startswith(f"{profile}.conf.VPNbak")
+        ]
+
+        archived_to: Optional[str] = None
+        if mode == "archive":
+            ensure_dir(self.env.archive_dir, 0o700)
+            ts_tag = self.env.now_fn().replace(":", "").replace("-", "")
+            dest_dir = self.env.archive_dir / f"{profile}_{ts_tag}"
+            ensure_dir(dest_dir, 0o700)
+            for fpath in related_files:
+                shutil.move(str(fpath), str(dest_dir / fpath.name))
+            archived_to = str(dest_dir)
+        else:
+            for fpath in related_files:
+                with contextlib.suppress(OSError):
+                    fpath.unlink()
+
+        meta_path = self.env.profiles_dir / f"{profile}.json"
+        with contextlib.suppress(OSError):
+            meta_path.unlink()
+
+        step_id = self._append_manifest(
+            profile=profile,
+            action="delete",
+            backup_file=None,
+            profile_json_snapshot=existing_meta,
+            note=f"Deleted profile {profile} ({mode})",
+            gid=gid,
+        )
+        return {
+            "profile": profile,
+            "mode": mode,
+            "archived_to": archived_to,
+            "step_id": step_id,
+        }
+
+    def cmd_restore(self, args: list[str]) -> dict[str, Any]:
+        if len(args) < 2:
+            raise HelperError("INVALID_ARGS", "Uzycie: restore <profil> original | back <N> | step <STEP_ID>")
+        profile = validate_profile_name(args[0], self.env.sys_class_net, check_iface_conflict=False)
+        mode = args[1]
+
+        if mode == "original":
+            if len(args) != 2:
+                raise HelperError("INVALID_ARGS", "Uzycie: restore <profil> original")
+        elif mode == "back":
+            if len(args) != 3 or not args[2].isdigit() or int(args[2]) < 1:
+                raise HelperError("INVALID_ARGS", "Uzycie: restore <profil> back <N> (N >= 1)")
+        elif mode == "step":
+            if len(args) != 3 or not args[2].isdigit():
+                raise HelperError("INVALID_ARGS", "Uzycie: restore <profil> step <STEP_ID>")
+        else:
+            raise HelperError("INVALID_ARGS", f"Nieznany tryb restore: {mode!r}")
+
+        gid = self._ensure_storage_dirs()
+        manifest = self._load_manifest()
+        profile_entries = [e for e in manifest["entries"] if e.get("profile") == profile]
+        current_meta = self._load_profile_json(profile)
+
+        target_backup: Optional[str] = None
+        target_snapshot: Optional[dict[str, Any]] = None
+
+        if mode == "original":
+            target_backup = f"{profile}.conf.VPNbak0"
+            target_snapshot = None
+        elif mode == "back":
+            steps_back = int(args[2])
+            step_entries = [
+                e
+                for e in profile_entries
+                if e.get("backup_file") and not str(e["backup_file"]).endswith(".VPNbak0")
+            ]
+            if steps_back > len(step_entries):
+                raise HelperError("NOT_FOUND", f"Brak {steps_back} krokow wstecz dla profilu {profile}.")
+            chosen = step_entries[-steps_back]
+            target_backup = chosen["backup_file"]
+            target_snapshot = chosen.get("profile_json_snapshot")
+        else:
+            wanted_id = int(args[2])
+            matches = [e for e in profile_entries if e.get("step_id") == wanted_id]
+            if not matches or not matches[0].get("backup_file"):
+                raise HelperError("NOT_FOUND", f"Nie znaleziono kroku {wanted_id} z kopia dla profilu {profile}.")
+            target_backup = matches[0]["backup_file"]
+            target_snapshot = matches[0].get("profile_json_snapshot")
+
+        assert target_backup is not None
+        bak_path = self.env.wg_dir / target_backup
+        raw_bak = safe_read_root_file(bak_path, self.env)
+        parsed = parse_and_validate_conf(raw_bak)
+
+        if target_snapshot is not None:
+            restored_meta = dict(target_snapshot)
+            restored_meta["updated_at"] = self.env.now_fn()
+        else:
+            restored_meta = self._normalize_settings(
+                profile=profile,
+                profile_kind=parsed.profile_kind,
+                extracted_dns=parsed.extracted_tunnel_dns,
+                raw_settings={},
+                original_filename=current_meta.get("original_filename"),
+                existing=None,
+            )
+
+        rendered_conf = render_managed_conf(parsed, profile, restored_meta, self.env.helper_path)
+        atomic_write_file(self.env.wg_dir / f"{profile}.conf", rendered_conf, 0o600)
+        self._save_profile_json(profile, restored_meta, gid)
+        step_id = self._append_manifest(
+            profile=profile,
+            action="restore",
+            backup_file=target_backup,
+            profile_json_snapshot=current_meta,
+            note=f"Restored {profile} from {target_backup}",
+            gid=gid,
+        )
+
+        # Jesli profil jest aktywny, przeladuj go
+        if profile in self._list_active_wg_interfaces():
+            self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
+            up_res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
+            if up_res.returncode != 0:
+                raise HelperError("SYSTEMCTL_ERROR", f"Blad przeladowania {profile} po restore: {up_res.stderr.strip()}")
+
+        return {
+            "profile": profile,
+            "restored_from": target_backup,
+            "step_id": step_id,
+        }
+
+    def cmd_autostart(self, args: list[str]) -> dict[str, Any]:
+        if len(args) != 2 or args[1] not in ("on", "off"):
+            raise HelperError("INVALID_ARGS", "Uzycie: autostart <profil> <on|off>")
+        profile = validate_profile_name(args[0], self.env.sys_class_net, check_iface_conflict=False)
+        action = args[1]
+        self._load_profile_json(profile)
+
+        if action == "on":
+            for other in self._list_managed_profiles():
+                if other != profile:
+                    self._run_cmd(["systemctl", "disable", f"wg-quick@{other}"])
+            res = self._run_cmd(["systemctl", "enable", f"wg-quick@{profile}"])
+            if res.returncode != 0:
+                raise HelperError("SYSTEMCTL_ERROR", f"Blad wlaczenia autostartu {profile}: {res.stderr.strip()}")
+            return {"enabled": True, "profile": profile}
+
+        res = self._run_cmd(["systemctl", "disable", f"wg-quick@{profile}"])
+        if res.returncode != 0:
+            raise HelperError("SYSTEMCTL_ERROR", f"Blad wylaczenia autostartu {profile}: {res.stderr.strip()}")
+        return {"enabled": False, "profile": None}
+
+    def cmd_convenient(self, args: list[str]) -> dict[str, Any]:
+        if len(args) != 1 or args[0] not in ("on", "off"):
+            raise HelperError("INVALID_ARGS", "Uzycie: convenient <on|off>")
+        mode = args[0]
+
+        if mode == "off":
+            with contextlib.suppress(FileNotFoundError):
+                self.env.sudoers_file.unlink()
+            return {"enabled": False, "sudoers_file": str(self.env.sudoers_file)}
+
+        username, _ = resolve_pkexec_user(self.env)
+        hp = self.env.helper_path
+        sudoers_content = (
+            "# Managed by wg-gui-helper (convenient mode)\n"
+            f"Defaults:{username} !requiretty\n"
+            f'{username} ALL=(root) NOPASSWD: {hp} status ""\n'
+            f"{username} ALL=(root) NOPASSWD: {hp} status *\n"
+            f"{username} ALL=(root) NOPASSWD: {hp} up *\n"
+            f"{username} ALL=(root) NOPASSWD: {hp} down *\n"
+            f"{username} ALL=(root) NOPASSWD: {hp} switch *\n"
+            f"{username} ALL=(root) NOPASSWD: {hp} reapply *\n"
+        )
+
+        ensure_dir(self.env.sudoers_file.parent, 0o750)
+        tmp_path = self.env.sudoers_file.parent / f".wg-gui.tmp.{os.getpid()}.{secrets.token_hex(6)}"
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o440)
+        try:
+            os.write(fd, sudoers_content.encode("utf-8"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+        try:
+            check_res = self._run_cmd(["visudo", "-cf", str(tmp_path)])
+            if check_res.returncode != 0:
+                raise HelperError("PERMISSION_ERROR", f"Walidacja visudo -cf nie powiodla sie: {check_res.stderr.strip()}")
+            os.chmod(str(tmp_path), 0o440)
+            os.replace(str(tmp_path), str(self.env.sudoers_file))
+        except Exception:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            raise
+
+        return {"enabled": True, "sudoers_file": str(self.env.sudoers_file)}
+
+    def cmd_emergency_reset(self, args: list[str]) -> dict[str, Any]:
+        if args:
+            raise HelperError("INVALID_ARGS", "Podkomenda emergency-reset nie przyjmuje argumentow.")
+        stopped: list[str] = []
+        for iface in self._list_active_wg_interfaces():
+            res = self._run_cmd(["systemctl", "stop", f"wg-quick@{iface}"])
+            if res.returncode == 0:
+                stopped.append(iface)
+
+        nft_res = self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
+        nft_removed = nft_res.returncode == 0
+
+        with contextlib.suppress(OSError):
+            self.env.switching_file.unlink()
+
+        self._cleanup_split_routing()
+        restored_rp = self._restore_all_rp_filters()
+
+        return {
+            "stopped_interfaces": stopped,
+            "nft_removed": nft_removed,
+            "rules_cleaned": True,
+            "rp_filter_restored": restored_rp,
+        }
+
+    # --------------------------------------------------------------------------
+    # Dispatcher CLI -> (exit_code, response_dict)
+    # --------------------------------------------------------------------------
+    def dispatch(self, argv: list[str], stdin_text: str = "") -> tuple[int, dict[str, Any]]:
+        if not argv:
+            return 2, {
+                "ok": False,
+                "command": "",
+                "error_code": "INVALID_ARGS",
+                "message": "Brak podkomendy.",
+            }
+
+        cmd = argv[0]
+        args = argv[1:]
+
+        ctl_locked = {
+            "up",
+            "down",
+            "switch",
+            "reapply",
+            "save",
+            "adopt",
+            "delete",
+            "restore",
+            "autostart",
+            "convenient",
+        }
+        hook_locked = {"hook-up", "hook-down"}
+
+        try:
+            if cmd == "version":
+                return 0, {"ok": True, "command": cmd, "data": self.cmd_version(args)}
+
+            self._require_root()
+
+            if cmd == "status":
+                return 0, {"ok": True, "command": cmd, "data": self.cmd_status(args)}
+            if cmd == "emergency-reset":
+                return 0, {"ok": True, "command": cmd, "data": self.cmd_emergency_reset(args)}
+
+            if cmd in hook_locked:
+                with self._acquire_lock("hook.lock"):
+                    if cmd == "hook-up":
+                        return 0, {"ok": True, "command": cmd, "data": self.cmd_hook_up(args)}
+                    return 0, {"ok": True, "command": cmd, "data": self.cmd_hook_down(args)}
+
+            if cmd in ctl_locked:
+                with self._acquire_lock("ctl.lock"):
+                    if cmd == "up":
+                        data = self.cmd_up(args)
+                    elif cmd == "down":
+                        data = self.cmd_down(args)
+                    elif cmd == "switch":
+                        data = self.cmd_switch(args)
+                    elif cmd == "reapply":
+                        data = self.cmd_reapply(args)
+                    elif cmd == "save":
+                        data = self.cmd_save(args, stdin_text)
+                    elif cmd == "adopt":
+                        data = self.cmd_adopt(args, stdin_text)
+                    elif cmd == "delete":
+                        data = self.cmd_delete(args)
+                    elif cmd == "restore":
+                        data = self.cmd_restore(args)
+                    elif cmd == "autostart":
+                        data = self.cmd_autostart(args)
+                    elif cmd == "convenient":
+                        data = self.cmd_convenient(args)
+                    else:
+                        raise HelperError("INVALID_ARGS", f"Nieznana podkomenda: {cmd!r}")
+                    return 0, {"ok": True, "command": cmd, "data": data}
+
+            raise HelperError("INVALID_ARGS", f"Nieznana podkomenda: {cmd!r}")
+
+        except HelperError as exc:
+            if cmd == "hook-down":
+                return 0, {
+                    "ok": True,
+                    "command": cmd,
+                    "data": {
+                        "profile": args[0] if args else "",
+                        "switching": False,
+                        "nft_removed": False,
+                        "warnings": [f"{exc.error_code}: {exc.message}"],
+                    },
+                }
+            return exc.exit_code, {
+                "ok": False,
+                "command": cmd,
+                "error_code": exc.error_code,
+                "message": exc.message,
+            }
+        except Exception as exc:
+            if cmd == "hook-down":
+                return 0, {
+                    "ok": True,
+                    "command": cmd,
+                    "data": {
+                        "profile": args[0] if args else "",
+                        "switching": False,
+                        "nft_removed": False,
+                        "warnings": [f"INTERNAL_ERROR: {exc}"],
+                    },
+                }
+            return 1, {
+                "ok": False,
+                "command": cmd,
+                "error_code": "INTERNAL_ERROR",
+                "message": str(exc),
+            }
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    cli_args = sys.argv[1:] if argv is None else argv
+    stdin_text = ""
+    if cli_args and cli_args[0] in ("save", "adopt") and not sys.stdin.isatty():
+        stdin_text = sys.stdin.read()
+
+    helper = WgGuiHelper(HelperEnv())
+    rc, response = helper.dispatch(cli_args, stdin_text=stdin_text)
+    sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
