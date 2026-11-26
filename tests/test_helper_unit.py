@@ -401,6 +401,26 @@ class TestHelperUnit(HelperTestBase):
                 for argv, _ in self.runner.calls
             )
         )
+        self.assertTrue(
+            any(
+                argv == ["ip", "-4", "rule", "add", "fwmark", "0x100", "to", "10.2.0.1/32", "lookup", "51825", "pref", "85"]
+                for argv, _ in self.runner.calls
+            )
+        )
+        self.assertTrue(
+            any(
+                argv == ["ip", "-4", "rule", "add", "from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"]
+                for argv, _ in self.runner.calls
+            )
+        )
+        self.assertTrue(
+            any(
+                argv == ["ip", "-4", "rule", "add", "fwmark", "0x100", "lookup", "51825", "pref", "100"]
+                for argv, _ in self.runner.calls
+            )
+        )
+        self.helper.dispatch(["hook-down", "proton-pl"])
+        self.assertTrue(any(argv == ["ip", "-4", "rule", "del", "pref", "90"] for argv, _ in self.runner.calls))
 
     def test_hook_up_rollback_on_ip_rule_failure(self) -> None:
         self._import_proton("proton-pl", {"split_mode": "exclude"})
@@ -590,6 +610,21 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(annotate.text, "/usr/local/libexec/wg-gui-helper")
         descs = action.findall("description")
         self.assertTrue(any(d.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "pl" for d in descs))
+
+    def test_default_cmd_runner_missing_binary_and_lock_does_not_mask_oserror(self) -> None:
+        res = self.mod._default_cmd_runner(["nonexistent-binary-wg-gui-test-12345"])
+        self.assertEqual(res.returncode, 127)
+        self.assertTrue(res.stderr)
+
+        def raising_runner(_argv: list[str], _stdin: Optional[str] = None) -> Any:
+            raise FileNotFoundError("boom-missing-bin")
+
+        self.env.cmd_runner = raising_runner
+        self._import_proton("proton-pl")
+        rc, resp = self.helper.dispatch(["up", "proton-pl"])
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(resp["error_code"], "INTERNAL_ERROR")
+        self.assertNotEqual(resp["error_code"], "LOCK_ERROR")
 
 
 if __name__ == "__main__":

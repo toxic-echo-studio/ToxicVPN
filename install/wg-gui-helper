@@ -114,15 +114,18 @@ class CmdResult:
 
 
 def _default_cmd_runner(argv: list[str], stdin_text: Optional[str] = None) -> CmdResult:
-    proc = subprocess.run(
-        argv,
-        input=stdin_text,
-        capture_output=True,
-        text=True,
-        shell=False,
-        check=False,
-    )
-    return CmdResult(proc.returncode, proc.stdout, proc.stderr)
+    try:
+        proc = subprocess.run(
+            argv,
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            shell=False,
+            check=False,
+        )
+        return CmdResult(proc.returncode, proc.stdout, proc.stderr)
+    except OSError as exc:
+        return CmdResult(127, "", str(exc))
 
 
 def _default_now_utc() -> str:
@@ -797,10 +800,11 @@ class WgGuiHelper:
         except OSError as exc:
             raise HelperError("LOCK_ERROR", f"Nie mozna otworzyc pliku blokady {lock_path}: {exc}") from exc
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            except OSError as exc:
+                raise HelperError("LOCK_ERROR", f"Blad blokady {lock_path}: {exc}") from exc
             yield
-        except OSError as exc:
-            raise HelperError("LOCK_ERROR", f"Blad blokady {lock_path}: {exc}") from exc
         finally:
             with contextlib.suppress(OSError):
                 fcntl.flock(fd, fcntl.LOCK_UN)
@@ -1188,10 +1192,14 @@ class WgGuiHelper:
                 if del_res.returncode != 0:
                     break
 
-        # Czyszczenie ewentualnych dodatkowych regul kierujacych do tablicy 51825
+        # Czyszczenie ewentualnych dodatkowych regul kierujacych do tablicy 51825 oraz pref 90
         for _ in range(8):
             del_tbl = self._run_cmd(["ip", "-4", "rule", "del", "lookup", str(SPLIT_ROUTE_TABLE)])
             if del_tbl.returncode != 0:
+                break
+        for _ in range(8):
+            del_pref90 = self._run_cmd(["ip", "-4", "rule", "del", "pref", "90"])
+            if del_pref90.returncode != 0:
                 break
 
         flush_res = self._run_cmd(["ip", "-4", "route", "flush", "table", str(SPLIT_ROUTE_TABLE)])
@@ -1454,8 +1462,9 @@ class WgGuiHelper:
                 if rt2.returncode != 0:
                     raise HelperError("INTERNAL_ERROR", f"Blad dodania trasy blackhole w tabeli 51825: {rt2.stderr.strip()}")
                 for rule_argv in (
-                    ["ip", "-4", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "100"],
+                    ["ip", "-4", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "to", f"{tunnel_dns}/32", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "85"],
                     ["ip", "-4", "rule", "add", "from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"],
+                    ["ip", "-4", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "100"],
                 ):
                     rr = self._run_cmd(rule_argv)
                     if rr.returncode != 0:
