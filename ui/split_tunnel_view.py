@@ -31,6 +31,8 @@ class SplitTunnelView(Gtk.ScrolledWindow):
     ) -> None:
         super().__init__()
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.set_propagate_natural_height(False)
+        self.set_overlay_scrolling(False)
 
         self.parent_window = parent_window
         self.app_dir = app_dir
@@ -53,6 +55,8 @@ class SplitTunnelView(Gtk.ScrolledWindow):
         self.custom_warn.set_xalign(0.0)
         self.custom_warn.set_line_wrap(True)
         self.custom_warn.get_style_context().add_class("warning-box")
+        self.custom_warn.set_no_show_all(True)
+        self.custom_warn.set_visible(False)
         root.pack_start(self.custom_warn, False, False, 0)
 
         # Sekcja trybu Split Tunnelingu

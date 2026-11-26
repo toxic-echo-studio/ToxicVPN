@@ -9,8 +9,12 @@ window {
     background-color: #1f242d;
     border: 1px solid #303744;
     border-radius: 10px;
-    padding: 14px;
+    padding: 12px;
     margin: 8px 10px 6px 10px;
+}
+
+.status-card button {
+    padding: 4px 9px;
 }
 
 .panel-card {

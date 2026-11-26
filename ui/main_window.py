@@ -12,7 +12,8 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import GLib, Gtk
+gi.require_version("Pango", "1.0")
+from gi.repository import GLib, Gtk, Pango
 
 from core import desktop_gen, system_probe
 from core.i18n import load_language_pref, save_language_pref, t, translate_error
@@ -35,7 +36,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def __init__(self, app: Gtk.Application, app_dir: Path) -> None:
         super().__init__(application=app, title=t("app.window_title"))
-        self.set_default_size(940, 720)
+        self.set_default_size(980, 740)
         self.app_dir = app_dir
         self.runner = HelperRunner()
 
@@ -66,6 +67,7 @@ class MainWindow(Gtk.ApplicationWindow):
         btn_open_diag.connect("clicked", lambda _b: self.notebook.set_current_page(3))
         helper_banner.pack_end(btn_open_diag, False, False, 0)
         self.helper_revealer.add(helper_banner)
+        self.helper_revealer.set_reveal_child(False)
         outer.pack_start(self.helper_revealer, False, False, 0)
 
         # Czerwony baner alarmowy utraty regul nftables
@@ -81,6 +83,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.btn_alarm_reapply.connect("clicked", lambda _b: self._on_reapply_clicked())
         alarm_box.pack_end(self.btn_alarm_reapply, False, False, 0)
         self.alarm_revealer.add(alarm_box)
+        self.alarm_revealer.set_reveal_child(False)
         outer.pack_start(self.alarm_revealer, False, False, 0)
 
         # Baner restartu po zmianie jezyka
@@ -96,6 +99,7 @@ class MainWindow(Gtk.ApplicationWindow):
         btn_restart.connect("clicked", lambda _b: self._restart_application())
         restart_box.pack_end(btn_restart, False, False, 0)
         self.restart_revealer.add(restart_box)
+        self.restart_revealer.set_reveal_child(False)
         outer.pack_start(self.restart_revealer, False, False, 0)
 
         # Gorna karta statusu
@@ -105,13 +109,15 @@ class MainWindow(Gtk.ApplicationWindow):
         row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         row1.pack_start(Gtk.Label(label=t("main.profile_label")), False, False, 0)
         self.profile_combo = Gtk.ComboBoxText()
-        self.profile_combo.set_size_request(210, -1)
+        self.profile_combo.set_size_request(185, -1)
         self.profile_combo.connect("changed", self._on_profile_selected)
         row1.pack_start(self.profile_combo, False, False, 0)
 
         self.kind_badge = Gtk.Label(label="-")
         self.kind_badge.get_style_context().add_class("flag-badge")
         self.kind_badge.get_style_context().add_class("flag-badge-off")
+        self.kind_badge.set_no_show_all(True)
+        self.kind_badge.set_visible(False)
         row1.pack_start(self.kind_badge, False, False, 0)
 
         self.status_pill = Gtk.Label(label=t("main.status_disconnected"))
@@ -218,6 +224,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self.details_lbl = Gtk.Label(label=t("main.details_empty"))
         self.details_lbl.set_xalign(0.0)
         self.details_lbl.set_line_wrap(True)
+        self.details_lbl.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.details_lbl.set_selectable(True)
         self.details_lbl.get_style_context().add_class("dim-label")
         self.details_expander.add(self.details_lbl)
         card.pack_start(self.details_expander, False, False, 0)
@@ -274,6 +282,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self._check_helper_and_init()
         self._poll_timer_id = GLib.timeout_add_seconds(2, self._on_poll_tick)
         self.show_all()
+        self._sync_child_views()
 
     def _on_language_toggled(self, rb: Gtk.RadioButton, pref: str) -> None:
         if self._lang_guard or not rb.get_active():
@@ -487,10 +496,14 @@ class MainWindow(Gtk.ApplicationWindow):
             self._poll_status_async(allow_pkexec=False)
         return True
 
-    def _poll_status_async(self, allow_pkexec: bool) -> None:
+    def _poll_status_async(self, allow_pkexec: bool, manual: bool = False) -> None:
         if self._helper_status != "ok":
+            if manual:
+                self._set_busy(False)
             return
         self._poll_in_flight = True
+        if manual:
+            self._set_busy(True)
         prof = self._selected_profile()
         args = [prof] if prof else []
         self.runner.run_helper_async(
@@ -499,13 +512,15 @@ class MainWindow(Gtk.ApplicationWindow):
             try_sudo=True,
             allow_pkexec=allow_pkexec,
             dispatch_fn=GLib.idle_add,
-            on_done=lambda r: self._on_status_done(r, interactive=allow_pkexec),
+            on_done=lambda r: self._on_status_done(r, manual=manual),
         )
 
-    def _on_status_done(self, res: RunnerResult, interactive: bool) -> None:
+    def _on_status_done(self, res: RunnerResult, manual: bool = False) -> None:
         self._poll_in_flight = False
+        if manual:
+            self._set_busy(False)
         if not res.ok:
-            if interactive:
+            if manual:
                 self._set_notice(
                     t("common.polkit_cancelled")
                     if res.cancelled
@@ -538,9 +553,12 @@ class MainWindow(Gtk.ApplicationWindow):
         else:
             self.details_lbl.set_text(t("main.details_inactive"))
 
+        if manual:
+            self._set_notice(t("main.status_refreshed"))
+
     def _on_check_status_root(self) -> None:
         self._set_notice(t("main.checking_root_status"))
-        self._poll_status_async(allow_pkexec=True)
+        self._poll_status_async(allow_pkexec=True, manual=True)
 
     def _on_main_action(self) -> None:
         prof = self._selected_profile()
