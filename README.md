@@ -26,7 +26,7 @@
 ```bash
 sudo apt update && sudo apt install -y \
   wireguard-tools nftables openresolv iproute2 \
-  python3-gi gir1.2-gtk-3.0 polkitd xfce-polkit
+  python3-gi gir1.2-gtk-3.0 polkitd pkexec mate-polkit
 ```
 
 ---

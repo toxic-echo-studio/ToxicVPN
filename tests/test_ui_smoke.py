@@ -115,12 +115,25 @@ class TestAssetsAndUiCompilation(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
 
+    def test_gdk_require_version_before_repository_import(self) -> None:
+        files = [PROJECT_ROOT / "wg-gui.py", *sorted((PROJECT_ROOT / "ui").glob("*.py"))]
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            if "from gi.repository" in text:
+                with self.subTest(file=path.name):
+                    self.assertIn('gi.require_version("Gtk", "3.0")', text)
+                    self.assertIn('gi.require_version("Gdk", "3.0")', text)
+                    self.assertLess(
+                        text.index('gi.require_version("Gdk", "3.0")'),
+                        text.index("from gi.repository"),
+                    )
+
     def test_system_gtk3_ui_import_smoke(self) -> None:
         sys_py = Path("/usr/bin/python3")
         if not sys_py.is_file():
             return
         probe = subprocess.run(
-            [str(sys_py), "-c", "import gi; gi.require_version('Gtk', '3.0')"],
+            [str(sys_py), "-c", "import gi; gi.require_version('Gtk', '3.0'); gi.require_version('Gdk', '3.0')"],
             capture_output=True,
             text=True,
             check=False,
@@ -130,17 +143,22 @@ class TestAssetsAndUiCompilation(unittest.TestCase):
             return
 
         smoke_code = (
-            f"import sys; sys.path.insert(0, {str(PROJECT_ROOT)!r}); "
+            f"import importlib.util, sys; sys.path.insert(0, {str(PROJECT_ROOT)!r}); "
+            "spec = importlib.util.spec_from_file_location('wg_gui_entry', "
+            f"{str(PROJECT_ROOT / 'wg-gui.py')!r}); "
+            "entry = importlib.util.module_from_spec(spec); spec.loader.exec_module(entry); "
+            "entry._load_gtk3(); "
             "from ui import helpers, backup_dialog, diagnostics_view, profile_editor, split_tunnel_view, main_window; "
             "assert hasattr(main_window, 'MainWindow')"
         )
         res = subprocess.run(
-            [str(sys_py), "-c", smoke_code],
+            [str(sys_py), "-W", "error::Warning", "-c", smoke_code],
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertNotIn("PyGIWarning", res.stderr)
 
 
 if __name__ == "__main__":

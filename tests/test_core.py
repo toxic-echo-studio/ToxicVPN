@@ -199,7 +199,7 @@ class TestCoreSystemProbe(unittest.TestCase):
                 grp_getgrnam=lambda _n: types.SimpleNamespace(gr_gid=987, gr_mem=["mighn"]),
                 getuid_fn=lambda: 1000,
                 getgroups_fn=lambda: [100],  # brak 987 -> relogin_needed=True
-                proc_names_fn=lambda: {"xfce-polkit"},
+                proc_names_fn=lambda: {"polkit-mate-authentication-agent-1"},
                 gtk3_check_fn=lambda: True,
             )
 
@@ -210,6 +210,7 @@ class TestCoreSystemProbe(unittest.TestCase):
             self.assertEqual(ifaces[0]["tx_bytes"], 8192)
 
             diag = system_probe.run_diagnostics(Path("/opt/wg-gui"), env)
+            self.assertEqual(diag["polkit_agents"], ["polkit-mate-authentication-agent-1"])
             self.assertEqual(diag["helper"]["status"], "version_mismatch")
             self.assertTrue(diag["stub_dns_detected"])
             self.assertTrue(diag["primary_group_warning"])

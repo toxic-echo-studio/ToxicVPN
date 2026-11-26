@@ -23,10 +23,11 @@ from core.constants import (
 from core.validator import is_wireguard_iface
 
 POLKIT_AGENTS = (
+    "polkit-mate-authentication-agent-1",
+    "mate-polkit",
     "xfce-polkit",
     "polkit-gnome-authentication-agent-1",
     "lxpolkit",
-    "mate-polkit",
     "polkit-kde-authentication-agent-1",
 )
 
@@ -35,7 +36,7 @@ TOOL_SPECS = (
     ("wg-quick", "wireguard-tools", "Skrypt podnoszenia i zamykania tuneli WireGuard"),
     ("nft", "nftables", "Zapora sieciowa (Kill Switch, blokada IPv6, Split DNS)"),
     ("resolvconf", "openresolv", "Zarzadzanie DNS przez wg-quick"),
-    ("pkexec", "polkitd", "Okienko uwierzytelniania administratora Polkit"),
+    ("pkexec", "pkexec", "Okienko uwierzytelniania administratora Polkit"),
     ("sg", "login", "Uruchamianie aplikacji w grupie wg-split"),
 )
 
@@ -259,7 +260,7 @@ def _check_gtk3_available(env: ProbeEnv) -> bool:
         [
             "/usr/bin/python3",
             "-c",
-            "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk",
+            "import gi; gi.require_version('Gtk', '3.0'); gi.require_version('Gdk', '3.0'); from gi.repository import Gdk, Gtk",
         ]
     )
     return res.returncode == 0
@@ -309,6 +310,11 @@ def run_diagnostics(
             if p not in missing_packages:
                 missing_packages.append(p)
 
+    running_procs = e.proc_names_fn()
+    detected_agents = [agent for agent in POLKIT_AGENTS if agent in running_procs]
+    if not detected_agents and "mate-polkit" not in missing_packages:
+        missing_packages.append("mate-polkit")
+
     apt_install_cmd = (
         f"sudo apt update && sudo apt install -y {' '.join(missing_packages)}"
         if missing_packages
@@ -317,9 +323,6 @@ def run_diagnostics(
 
     helper_status = check_helper_version(e)
     policy_present = e.policy_path.is_file()
-
-    running_procs = e.proc_names_fn()
-    detected_agents = [agent for agent in POLKIT_AGENTS if agent in running_procs]
 
     uid = e.getuid_fn()
     username = "user"

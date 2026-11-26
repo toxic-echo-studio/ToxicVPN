@@ -281,6 +281,7 @@ from pathlib import Path
 sys.path.insert(0, '${APP_DST}')
 import gi
 gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
 from gi.repository import Gdk, Gtk
 from core import system_probe
 from ui.main_window import MainWindow

@@ -16,6 +16,7 @@ def _load_gtk3() -> tuple[object, object, object, object]:
         import gi
 
         gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
         from gi.repository import Gdk, Gio, GLib, Gtk
 
         return Gtk, Gdk, Gio, GLib
