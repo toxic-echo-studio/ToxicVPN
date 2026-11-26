@@ -193,6 +193,10 @@ class HelperEnv:
     def switching_file(self) -> Path:
         return self.run_dir / "switching"
 
+    @property
+    def split_routing_state_file(self) -> Path:
+        return self.run_dir / "split_routing_state.json"
+
 
 # ==============================================================================
 # Funkcje walidacji i bezpiecznego I/O
@@ -937,7 +941,7 @@ class WgGuiHelper:
         )
         return step_id
 
-    def _enforce_backup_retention(self, profile: str) -> None:
+    def _enforce_backup_retention(self, profile: str, gid: Optional[int] = None) -> None:
         prefix = f"{profile}.conf.VPNbak"
         step_files: list[tuple[int, Path]] = []
         if not self.env.wg_dir.is_dir():
@@ -952,10 +956,34 @@ class WgGuiHelper:
             if suffix.isdigit():
                 step_files.append((int(suffix), entry))
         step_files.sort(key=lambda item: item[0])
+        removed_names: set[str] = set()
         while len(step_files) > MAX_STEP_BACKUPS:
             _, oldest = step_files.pop(0)
-            with contextlib.suppress(OSError):
+            try:
                 oldest.unlink()
+                removed_names.add(oldest.name)
+            except OSError:
+                pass
+        if removed_names and self.env.manifest_file.exists():
+            manifest = self._load_manifest()
+            changed = False
+            for entry in manifest.get("entries", []):
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("profile") == profile
+                    and entry.get("backup_file") in removed_names
+                ):
+                    entry["backup_file"] = None
+                    entry["backup_expired"] = True
+                    changed = True
+            if changed:
+                atomic_write_file(
+                    self.env.manifest_file,
+                    json.dumps(manifest, indent=2) + "\n",
+                    0o640,
+                    gid=gid,
+                    do_chown=self.env.check_root_owner,
+                )
 
     def _check_no_unmanaged_wg_active(self) -> None:
         active = self._list_active_wg_interfaces()
@@ -1198,8 +1226,92 @@ class WgGuiHelper:
                     entry.unlink()
         return restored
 
-    def _cleanup_split_routing(self, warnings: Optional[list[str]] = None) -> None:
-        # Usuwanie w petli wszystkich regul ip -4 oraz ip -6 dla fwmark 0x100
+    def _read_split_routing_state(self) -> Optional[dict[str, Any]]:
+        state_file = self.env.split_routing_state_file
+        if not state_file.exists():
+            return None
+        raw = safe_read_root_file(state_file, self.env)
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise HelperError("INTERNAL_ERROR", "Niepoprawna struktura split_routing_state.json.")
+        return data
+
+    def _write_split_routing_state(self, state: dict[str, Any]) -> None:
+        ensure_dir(self.env.run_dir, 0o700)
+        atomic_write_file(
+            self.env.split_routing_state_file,
+            json.dumps(state, indent=2) + "\n",
+            0o600,
+        )
+
+    def _detect_routing_collisions(self, split_mode: str) -> None:
+        fwmark_hex = f"0x{FWMARK_SPLIT:x}"
+        if split_mode == "exclude":
+            r4 = self._run_cmd(["ip", "-4", "rule", "show"])
+            if r4.returncode == 0:
+                for line in r4.stdout.splitlines():
+                    if fwmark_hex in line or f"fwmark {FWMARK_SPLIT}" in line:
+                        raise HelperError(
+                            "INTERNAL_ERROR",
+                            f"Wykryto kolizje routingu IPv4 (istniejaca regula fwmark {fwmark_hex}): {line.strip()}",
+                        )
+        elif split_mode == "only_in_tunnel":
+            r4 = self._run_cmd(["ip", "-4", "rule", "show"])
+            if r4.returncode == 0:
+                for line in r4.stdout.splitlines():
+                    s = line.strip()
+                    if not s:
+                        continue
+                    if (
+                        fwmark_hex in s
+                        or f"fwmark {FWMARK_SPLIT}" in s
+                        or f"lookup {SPLIT_ROUTE_TABLE}" in s
+                        or s.startswith("90:")
+                    ):
+                        raise HelperError(
+                            "INTERNAL_ERROR",
+                            f"Wykryto kolizje routingu IPv4 (regula kolidujaca z wg-gui): {s}",
+                        )
+            t4 = self._run_cmd(["ip", "-4", "route", "show", "table", str(SPLIT_ROUTE_TABLE)])
+            if t4.returncode == 0 and any(ln.strip() for ln in t4.stdout.splitlines()):
+                raise HelperError(
+                    "INTERNAL_ERROR",
+                    f"Wykryto kolizje routingu IPv4 (niepusta tablica {SPLIT_ROUTE_TABLE}).",
+                )
+
+    def _cleanup_split_routing(
+        self,
+        warnings: Optional[list[str]] = None,
+        force_legacy: bool = False,
+    ) -> None:
+        state_file = self.env.split_routing_state_file
+        state: Optional[dict[str, Any]] = None
+        if state_file.exists():
+            try:
+                state = self._read_split_routing_state()
+            except Exception as exc:
+                if warnings is not None:
+                    warnings.append(f"split_routing_state read error: {exc}")
+
+        if state is not None:
+            for rule_args in state.get("rules_v4", []):
+                if isinstance(rule_args, list) and rule_args:
+                    self._run_cmd(["ip", "-4", "rule", "del", *[str(x) for x in rule_args]])
+            for rule_args in state.get("rules_v6", []):
+                if isinstance(rule_args, list) and rule_args:
+                    self._run_cmd(["ip", "-6", "rule", "del", *[str(x) for x in rule_args]])
+            if state.get("managed_table"):
+                flush_res = self._run_cmd(["ip", "-4", "route", "flush", "table", str(SPLIT_ROUTE_TABLE)])
+                if flush_res.returncode != 0 and warnings is not None:
+                    warnings.append(f"ip route flush table {SPLIT_ROUTE_TABLE} warning: {flush_res.stderr.strip()}")
+            with contextlib.suppress(OSError):
+                state_file.unlink()
+            return
+
+        if not force_legacy:
+            return
+
+        # Tryb awaryjny (emergency-reset bez pliku stanu): usuwa tylko dokladne selektory wg-gui
         for family in ("-4", "-6"):
             for _ in range(16):
                 list_res = self._run_cmd(["ip", family, "rule", "show"])
@@ -1213,13 +1325,14 @@ class WgGuiHelper:
                 if del_res.returncode != 0:
                     break
 
-        # Czyszczenie ewentualnych dodatkowych regul kierujacych do tablicy 51825 oraz pref 90
         for _ in range(8):
             del_tbl = self._run_cmd(["ip", "-4", "rule", "del", "lookup", str(SPLIT_ROUTE_TABLE)])
             if del_tbl.returncode != 0:
                 break
         for _ in range(8):
-            del_pref90 = self._run_cmd(["ip", "-4", "rule", "del", "pref", "90"])
+            del_pref90 = self._run_cmd(
+                ["ip", "-4", "rule", "del", "from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"]
+            )
             if del_pref90.returncode != 0:
                 break
 
@@ -1227,21 +1340,70 @@ class WgGuiHelper:
         if flush_res.returncode != 0 and warnings is not None:
             warnings.append(f"ip route flush table {SPLIT_ROUTE_TABLE} warning: {flush_res.stderr.strip()}")
 
-    def _read_nft_status(self) -> tuple[bool, Optional[dict[str, Any]]]:
+    def _read_nft_status_full(self) -> tuple[bool, Optional[dict[str, Any]], Optional[dict[str, Any]]]:
         res = self._run_cmd(["nft", "-j", "list", "table", "inet", "wg_gui"])
         if res.returncode != 0:
-            return False, None
+            return False, None, None
         try:
             parsed = json.loads(res.stdout)
         except json.JSONDecodeError:
-            return True, None
+            return True, None, None
         for item in parsed.get("nftables", []):
             tbl = item.get("table")
             if tbl and tbl.get("name") == "wg_gui":
                 comment = tbl.get("comment")
                 if isinstance(comment, str):
-                    return True, parse_nft_comment(comment)
-        return True, None
+                    return True, parse_nft_comment(comment), parsed
+        return True, None, parsed
+
+    def _read_nft_status(self) -> tuple[bool, Optional[dict[str, Any]]]:
+        present, meta, _ = self._read_nft_status_full()
+        return present, meta
+
+    def _check_split_routing_health(
+        self,
+        profile: str,
+        nft_meta: Optional[dict[str, Any]],
+        nft_json: Optional[dict[str, Any]],
+    ) -> Optional[bool]:
+        if not isinstance(nft_meta, dict) or nft_meta.get("mode") != "only_in_tunnel":
+            return None
+        if nft_meta.get("profile") != profile:
+            return False
+        if not isinstance(nft_json, dict):
+            return False
+
+        raw_nft = json.dumps(nft_json)
+        has_mark = (f'"mark"' in raw_nft or '"0x100"' in raw_nft or "256" in raw_nft)
+        has_iface = f'"{profile}"' in raw_nft
+        has_rules = any(isinstance(item, dict) and "rule" in item for item in nft_json.get("nftables", []))
+        if not (has_rules and has_mark and has_iface):
+            return False
+
+        rt_res = self._run_cmd(["ip", "-4", "route", "show", "table", str(SPLIT_ROUTE_TABLE)])
+        if rt_res.returncode != 0:
+            return False
+        rt_lines = [ln.strip() for ln in rt_res.stdout.splitlines() if ln.strip()]
+        has_default_dev = any(
+            ln.startswith("default ") and f"dev {profile}" in ln for ln in rt_lines
+        )
+        has_blackhole = any("blackhole" in ln and "default" in ln for ln in rt_lines)
+        if not (has_default_dev and has_blackhole):
+            return False
+
+        rule_res = self._run_cmd(["ip", "-4", "rule", "show"])
+        if rule_res.returncode != 0:
+            return False
+        rule_lines = [ln.strip() for ln in rule_res.stdout.splitlines() if ln.strip()]
+        fwmark_hex = f"0x{FWMARK_SPLIT:x}"
+        has_fwmark_rule = any(
+            (fwmark_hex in ln or f"fwmark {FWMARK_SPLIT}" in ln) and f"lookup {SPLIT_ROUTE_TABLE}" in ln
+            for ln in rule_lines
+        )
+        has_suppress_rule = any(
+            "lookup main" in ln and "suppress_prefixlength 0" in ln for ln in rule_lines
+        )
+        return has_fwmark_rule and has_suppress_rule
 
     def _parse_wg_dump(self, profile: str) -> Optional[dict[str, Any]]:
         res = self._run_cmd(["wg", "show", profile, "dump"])
@@ -1302,9 +1464,16 @@ class WgGuiHelper:
         managed_set = set(managed)
         unmanaged_wg_active = any(iface not in managed_set for iface in active)
 
-        nft_present, nft_meta = self._read_nft_status()
+        nft_present, nft_meta, nft_json = self._read_nft_status_full()
         active_managed = [iface for iface in active if iface in managed_set]
         nft_rule_loss_detected = bool(active_managed and not nft_present)
+        split_routing_ok: Optional[bool] = None
+        if active_managed and isinstance(nft_meta, dict) and nft_meta.get("mode") == "only_in_tunnel":
+            target_split_prof = nft_meta.get("profile")
+            if isinstance(target_split_prof, str) and target_split_prof in active_managed:
+                split_routing_ok = self._check_split_routing_health(target_split_prof, nft_meta, nft_json)
+            else:
+                split_routing_ok = False
 
         autostart_profile = self._get_autostart_profile(managed)
         convenient_mode = self.env.sudoers_file.is_file()
@@ -1325,6 +1494,7 @@ class WgGuiHelper:
             "nft_table_present": nft_present,
             "nft_rule_loss_detected": nft_rule_loss_detected,
             "nft_meta": nft_meta,
+            "split_routing_ok": split_routing_ok,
             "unmanaged_wg_active": unmanaged_wg_active,
             "autostart_profile": autostart_profile,
             "convenient_mode": convenient_mode,
@@ -1444,6 +1614,14 @@ class WgGuiHelper:
                     "Brak poprawnego adresu TUNNEL_DNS dla trybu only_in_tunnel.",
                 )
 
+        # Idempotentnosc przy ponownym reapply / sprzataniu po przerwaniu: najpierw usun wlasny stan
+        if self.env.split_routing_state_file.exists():
+            self._cleanup_split_routing(warnings=warnings)
+
+        # Wykryj kolizje z obcymi regulami / trasami przed dodaniem wlasnych
+        if split_mode in ("exclude", "only_in_tunnel"):
+            self._detect_routing_collisions(split_mode)
+
         nft_script = build_nft_script(
             profile=profile,
             settings=settings,
@@ -1459,19 +1637,40 @@ class WgGuiHelper:
         # Transakcyjny rollback po zaladowaniu nft -f -
         try:
             if split_mode == "exclude":
-                r4 = self._run_cmd(
-                    ["ip", "-4", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", "main", "pref", "100"]
+                rule_v4 = ["fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", "main", "pref", "100"]
+                rule_v6 = ["fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", "main", "pref", "100"]
+                self._write_split_routing_state(
+                    {
+                        "profile": profile,
+                        "split_mode": split_mode,
+                        "rules_v4": [rule_v4],
+                        "rules_v6": [rule_v6],
+                        "managed_table": False,
+                    }
                 )
+                r4 = self._run_cmd(["ip", "-4", "rule", "add", *rule_v4])
                 if r4.returncode != 0:
                     raise HelperError("INTERNAL_ERROR", f"Blad ip -4 rule add: {r4.stderr.strip()}")
                 # Poprawka B: best-effort ip -6 rule w exclude
-                r6 = self._run_cmd(
-                    ["ip", "-6", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", "main", "pref", "100"]
-                )
+                r6 = self._run_cmd(["ip", "-6", "rule", "add", *rule_v6])
                 if r6.returncode != 0:
                     warnings.append(f"ip -6 rule add best-effort skipped: {r6.stderr.strip()}")
 
             elif split_mode == "only_in_tunnel":
+                rules_v4 = [
+                    ["fwmark", f"0x{FWMARK_SPLIT:x}", "to", f"{tunnel_dns}/32", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "85"],
+                    ["from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"],
+                    ["fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "100"],
+                ]
+                self._write_split_routing_state(
+                    {
+                        "profile": profile,
+                        "split_mode": split_mode,
+                        "rules_v4": rules_v4,
+                        "rules_v6": [],
+                        "managed_table": True,
+                    }
+                )
                 rt1 = self._run_cmd(
                     ["ip", "-4", "route", "replace", "default", "dev", profile, "table", str(SPLIT_ROUTE_TABLE), "metric", "100"]
                 )
@@ -1482,12 +1681,8 @@ class WgGuiHelper:
                 )
                 if rt2.returncode != 0:
                     raise HelperError("INTERNAL_ERROR", f"Blad dodania trasy blackhole w tabeli 51825: {rt2.stderr.strip()}")
-                for rule_argv in (
-                    ["ip", "-4", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "to", f"{tunnel_dns}/32", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "85"],
-                    ["ip", "-4", "rule", "add", "from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"],
-                    ["ip", "-4", "rule", "add", "fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "100"],
-                ):
-                    rr = self._run_cmd(rule_argv)
+                for r_args in rules_v4:
+                    rr = self._run_cmd(["ip", "-4", "rule", "add", *r_args])
                     if rr.returncode != 0:
                         raise HelperError("INTERNAL_ERROR", f"Blad dodania reguly ip rule: {rr.stderr.strip()}")
 
@@ -1499,7 +1694,7 @@ class WgGuiHelper:
         except Exception:
             # Rollback wszystkiego
             self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
-            self._cleanup_split_routing()
+            self._cleanup_split_routing(force_legacy=True)
             self._restore_all_rp_filters()
             raise
 
@@ -1615,47 +1810,98 @@ class WgGuiHelper:
         next_step = int(manifest["next_step_id"])
         backup_name: Optional[str] = None
 
+        backup_path: Optional[Path] = None
         if is_import:
             backup_name = f"{profile}.conf.VPNbak0"
-            atomic_write_file(self.env.wg_dir / backup_name, raw_conf, 0o600)
+            backup_path = self.env.wg_dir / backup_name
+            atomic_write_file(backup_path, raw_conf, 0o600)
         elif prev_conf_raw is not None:
             backup_name = f"{profile}.conf.VPNbak{next_step}"
-            atomic_write_file(self.env.wg_dir / backup_name, prev_conf_raw, 0o600)
+            backup_path = self.env.wg_dir / backup_name
+            atomic_write_file(backup_path, prev_conf_raw, 0o600)
 
         atomic_write_file(conf_path, rendered_conf, 0o600)
         self._save_profile_json(profile, profile_meta, gid)
-        step_id = self._append_manifest(
-            profile=profile,
-            action="import" if is_import else "save",
-            backup_file=backup_name,
-            profile_json_snapshot=existing_meta,
-            note=f"{'Import' if is_import else 'Save'} profile {profile}",
-            gid=gid,
-        )
-        self._enforce_backup_retention(profile)
+
+        def _rollback_save_files() -> None:
+            if prev_conf_raw is not None:
+                atomic_write_file(conf_path, prev_conf_raw, 0o600)
+            elif is_import:
+                with contextlib.suppress(OSError):
+                    conf_path.unlink()
+            if existing_meta is not None:
+                self._save_profile_json(profile, existing_meta, gid)
+            elif is_import:
+                with contextlib.suppress(OSError):
+                    (self.env.profiles_dir / f"{profile}.json").unlink()
+            if backup_path is not None:
+                with contextlib.suppress(OSError):
+                    backup_path.unlink()
 
         reapplied = False
         reapply_if_active = bool(payload.get("reapply_if_active", False))
         if reapply_if_active and profile in self._list_active_wg_interfaces():
             if prev_conf_raw is not None and rendered_conf != prev_conf_raw:
-                self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
-                start_res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
-                if start_res.returncode != 0:
+                stop_res = self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
+                if stop_res.returncode != 0:
+                    _rollback_save_files()
                     raise HelperError(
                         "SYSTEMCTL_ERROR",
-                        f"Blad przeladowania {profile} po zapisie: {start_res.stderr.strip()}",
+                        f"Blad zatrzymania {profile} przed przeladowaniem (zmiany wycofane): {stop_res.stderr.strip()}",
+                    )
+                start_res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
+                if start_res.returncode != 0:
+                    _rollback_save_files()
+                    retry_res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
+                    if retry_res.returncode != 0:
+                        raise HelperError(
+                            "SYSTEMCTL_ERROR",
+                            f"Blad przeladowania {profile} po zapisie ({start_res.stderr.strip()}); "
+                            f"pliki przywrocono, ale ponowny start tunelu nie powiodl sie: {retry_res.stderr.strip()}",
+                        )
+                    raise HelperError(
+                        "SYSTEMCTL_ERROR",
+                        f"Blad przeladowania {profile} po zapisie (przywrocono poprzednia konfiguracje i tunel): {start_res.stderr.strip()}",
                     )
             else:
-                self._apply_hook_up_internal(profile)
+                try:
+                    self._apply_hook_up_internal(profile)
+                except Exception as exc:
+                    _rollback_save_files()
+                    with contextlib.suppress(Exception):
+                        self._apply_hook_up_internal(profile)
+                    if isinstance(exc, HelperError):
+                        raise
+                    raise HelperError("INTERNAL_ERROR", f"Blad ponownego zastosowania regul {profile}: {exc}") from exc
             reapplied = True
 
-        return {
+        warnings: list[str] = []
+        step_id: Optional[int] = None
+        try:
+            step_id = self._append_manifest(
+                profile=profile,
+                action="import" if is_import else "save",
+                backup_file=backup_name,
+                profile_json_snapshot=existing_meta,
+                note=f"{'Import' if is_import else 'Save'} profile {profile}",
+                gid=gid,
+            )
+            self._enforce_backup_retention(profile, gid=gid)
+        except Exception as exc:
+            if not reapplied:
+                raise
+            warnings.append(f"Tunel dziala z nowa konfiguracja, ale nie udalo sie zaktualizowac historii: {exc}")
+
+        res_data: dict[str, Any] = {
             "profile": profile,
             "step_id": step_id,
             "backup_file": backup_name,
             "profile_json": profile_meta,
             "reapplied": reapplied,
         }
+        if warnings:
+            res_data["warnings"] = warnings
+        return res_data
 
     def cmd_adopt(self, args: list[str], stdin_text: str) -> dict[str, Any]:
         if not args:
@@ -1712,6 +1958,14 @@ class WgGuiHelper:
 
             source_filename = validate_source_filename(payload["source_filename"])
             source_path = self.env.wg_dir / source_filename
+            target_conf = self.env.wg_dir / f"{profile}.conf"
+            target_meta = self.env.profiles_dir / f"{profile}.json"
+            target_bak0 = self.env.wg_dir / f"{profile}.conf.VPNbak0"
+            if target_meta.exists() or target_bak0.exists():
+                raise HelperError("INVALID_ARGS", f"Profil {profile!r} juz istnieje.")
+            if target_conf.exists() and target_conf != source_path:
+                raise HelperError("INVALID_ARGS", f"Plik docelowy {target_conf.name} juz istnieje.")
+
             raw_conf = safe_read_root_file(source_path, self.env)
             parsed = parse_and_validate_conf(raw_conf)
 
@@ -1761,8 +2015,29 @@ class WgGuiHelper:
 
         # Zatrzymaj profil i wylacz autostart jesli aktywny/wlaczony
         if profile in self._list_active_wg_interfaces():
-            self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
-        self._run_cmd(["systemctl", "disable", f"wg-quick@{profile}"])
+            stop_res = self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
+            if stop_res.returncode != 0:
+                raise HelperError(
+                    "SYSTEMCTL_ERROR",
+                    f"Blad zatrzymania wg-quick@{profile} podczas usuwania: {stop_res.stderr.strip()}",
+                )
+
+        en_res = self._run_cmd(["systemctl", "is-enabled", f"wg-quick@{profile}"])
+        en_state = en_res.stdout.strip()
+        if en_res.returncode == 0 or en_state in ("enabled", "enabled-runtime", "indirect"):
+            dis_res = self._run_cmd(["systemctl", "disable", f"wg-quick@{profile}"])
+            if dis_res.returncode != 0:
+                raise HelperError(
+                    "SYSTEMCTL_ERROR",
+                    f"Blad wylaczenia autostartu wg-quick@{profile}: {dis_res.stderr.strip()}",
+                )
+        elif en_state not in ("disabled", "static", "masked", "not-found", "generated", ""):
+            dis_res = self._run_cmd(["systemctl", "disable", f"wg-quick@{profile}"])
+            if dis_res.returncode != 0:
+                raise HelperError(
+                    "SYSTEMCTL_ERROR",
+                    f"Blad sprawdzenia/wylaczenia autostartu wg-quick@{profile}: {dis_res.stderr.strip()}",
+                )
 
         related_files = [
             p
@@ -1870,30 +2145,83 @@ class WgGuiHelper:
                 existing=None,
             )
 
-        rendered_conf = render_managed_conf(parsed, profile, restored_meta, self.env.helper_path)
-        atomic_write_file(self.env.wg_dir / f"{profile}.conf", rendered_conf, 0o600)
-        self._save_profile_json(profile, restored_meta, gid)
-        step_id = self._append_manifest(
-            profile=profile,
-            action="restore",
-            backup_file=target_backup,
-            profile_json_snapshot=current_meta,
-            note=f"Restored {profile} from {target_backup}",
-            gid=gid,
-        )
+        conf_path = self.env.wg_dir / f"{profile}.conf"
+        prev_conf_raw: Optional[str] = None
+        if conf_path.exists():
+            prev_conf_raw = safe_read_root_file(conf_path, self.env)
 
+        next_step = int(manifest["next_step_id"])
+        new_backup_name: Optional[str] = None
+        new_backup_path: Optional[Path] = None
+        if prev_conf_raw is not None:
+            new_backup_name = f"{profile}.conf.VPNbak{next_step}"
+            new_backup_path = self.env.wg_dir / new_backup_name
+            atomic_write_file(new_backup_path, prev_conf_raw, 0o600)
+
+        rendered_conf = render_managed_conf(parsed, profile, restored_meta, self.env.helper_path)
+        atomic_write_file(conf_path, rendered_conf, 0o600)
+        self._save_profile_json(profile, restored_meta, gid)
+
+        def _rollback_restore_files() -> None:
+            if prev_conf_raw is not None:
+                atomic_write_file(conf_path, prev_conf_raw, 0o600)
+            self._save_profile_json(profile, current_meta, gid)
+            if new_backup_path is not None:
+                with contextlib.suppress(OSError):
+                    new_backup_path.unlink()
+
+        reloaded = False
         # Jesli profil jest aktywny, przeladuj go
         if profile in self._list_active_wg_interfaces():
-            self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
+            stop_res = self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
+            if stop_res.returncode != 0:
+                _rollback_restore_files()
+                raise HelperError(
+                    "SYSTEMCTL_ERROR",
+                    f"Blad zatrzymania {profile} podczas restore (zmiany wycofane): {stop_res.stderr.strip()}",
+                )
             up_res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
             if up_res.returncode != 0:
-                raise HelperError("SYSTEMCTL_ERROR", f"Blad przeladowania {profile} po restore: {up_res.stderr.strip()}")
+                _rollback_restore_files()
+                retry_res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
+                if retry_res.returncode != 0:
+                    raise HelperError(
+                        "SYSTEMCTL_ERROR",
+                        f"Blad przeladowania {profile} po restore ({up_res.stderr.strip()}); "
+                        f"pliki przywrocono, ale ponowny start tunelu nie powiodl sie: {retry_res.stderr.strip()}",
+                    )
+                raise HelperError(
+                    "SYSTEMCTL_ERROR",
+                    f"Blad przeladowania {profile} po restore (przywrocono poprzednia konfiguracje i tunel): {up_res.stderr.strip()}",
+                )
+            reloaded = True
 
-        return {
+        warnings: list[str] = []
+        step_id: Optional[int] = None
+        try:
+            step_id = self._append_manifest(
+                profile=profile,
+                action="restore",
+                backup_file=new_backup_name,
+                profile_json_snapshot=current_meta,
+                note=f"Restored {profile} from {target_backup}",
+                gid=gid,
+            )
+            self._enforce_backup_retention(profile, gid=gid)
+        except Exception as exc:
+            if not reloaded:
+                raise
+            warnings.append(f"Tunel dziala z odtworzona konfiguracja, ale nie udalo sie zaktualizowac historii: {exc}")
+
+        res_data: dict[str, Any] = {
             "profile": profile,
             "restored_from": target_backup,
+            "backup_file": new_backup_name,
             "step_id": step_id,
         }
+        if warnings:
+            res_data["warnings"] = warnings
+        return res_data
 
     def cmd_autostart(self, args: list[str]) -> dict[str, Any]:
         if len(args) != 2 or args[1] not in ("on", "off"):
@@ -1976,7 +2304,7 @@ class WgGuiHelper:
         with contextlib.suppress(OSError):
             self.env.switching_file.unlink()
 
-        self._cleanup_split_routing()
+        self._cleanup_split_routing(force_legacy=True)
         restored_rp = self._restore_all_rp_filters()
 
         return {

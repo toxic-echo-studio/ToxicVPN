@@ -78,6 +78,8 @@ class FakeRunner:
         self.rp_values: dict[str, int] = {"enp2s0": 1, "proton-pl": 1}
         self.ip4_rules_has_split = False
         self.ip6_rules_has_split = False
+        self.ip4_rules: list[str] = []
+        self.table_51825_routes: list[str] = []
 
     def __call__(self, argv: list[str], stdin_text: Optional[str] = None) -> Any:
         self.calls.append((list(argv), stdin_text))
@@ -86,6 +88,18 @@ class FakeRunner:
             if tuple(argv[: len(prefix)]) == prefix:
                 return self.mod.CmdResult(rc, "", f"mocked failure for {' '.join(prefix)}")
 
+        if argv == ["ip", "-4", "route", "show", "table", "51825"]:
+            return self.mod.CmdResult(0, "\n".join(self.table_51825_routes) + ("\n" if self.table_51825_routes else ""), "")
+        if argv[:4] == ["ip", "-4", "route", "replace"] and "51825" in argv:
+            if "blackhole" in argv:
+                self.table_51825_routes.append("blackhole default metric 1000")
+            elif "dev" in argv:
+                dev = argv[argv.index("dev") + 1]
+                self.table_51825_routes.append(f"default dev {dev} metric 100")
+            return self.mod.CmdResult(0, "", "")
+        if argv == ["ip", "-4", "route", "flush", "table", "51825"]:
+            self.table_51825_routes.clear()
+            return self.mod.CmdResult(0, "", "")
         if argv[:4] == ["ip", "-4", "route", "show"]:
             return self.mod.CmdResult(0, "default via 192.168.1.1 dev enp2s0 proto dhcp metric 100\n", "")
 
@@ -93,12 +107,30 @@ class FakeRunner:
             return self.mod.CmdResult(0, "IP4.DNS[1]:192.168.1.1\n", "")
 
         if argv[:3] == ["ip", "-4", "rule"] and argv[3] == "show":
+            if self.ip4_rules:
+                return self.mod.CmdResult(0, "0:\tfrom all lookup local\n" + "\n".join(self.ip4_rules) + "\n", "")
             out = "100:\tfrom all fwmark 0x100 lookup main\n" if self.ip4_rules_has_split else "0:\tfrom all lookup local\n"
             return self.mod.CmdResult(0, out, "")
         if argv[:4] == ["ip", "-4", "rule", "add"]:
             self.ip4_rules_has_split = True
+            pref = argv[argv.index("pref") + 1] if "pref" in argv else "100"
+            desc = " ".join(argv[4 : argv.index("pref")] if "pref" in argv else argv[4:])
+            self.ip4_rules.append(f"{pref}:\t{desc}")
             return self.mod.CmdResult(0, "", "")
         if argv[:4] == ["ip", "-4", "rule", "del"]:
+            if self.ip4_rules:
+                tokens = argv[4:]
+                pref = tokens[tokens.index("pref") + 1] if "pref" in tokens else None
+                for idx, ln in enumerate(self.ip4_rules):
+                    if pref and not ln.startswith(f"{pref}:"):
+                        continue
+                    if "fwmark" in tokens and "fwmark 0x100" not in ln:
+                        continue
+                    if "suppress_prefixlength" in tokens and "suppress_prefixlength 0" not in ln:
+                        continue
+                    self.ip4_rules.pop(idx)
+                    self.ip4_rules_has_split = any("fwmark 0x100" in x for x in self.ip4_rules)
+                    return self.mod.CmdResult(0, "", "")
             if self.ip4_rules_has_split:
                 self.ip4_rules_has_split = False
                 return self.mod.CmdResult(0, "", "")
@@ -420,7 +452,12 @@ class TestHelperUnit(HelperTestBase):
             )
         )
         self.helper.dispatch(["hook-down", "proton-pl"])
-        self.assertTrue(any(argv == ["ip", "-4", "rule", "del", "pref", "90"] for argv, _ in self.runner.calls))
+        self.assertTrue(
+            any(
+                argv == ["ip", "-4", "rule", "del", "from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"]
+                for argv, _ in self.runner.calls
+            )
+        )
 
     def test_hook_up_rollback_on_ip_rule_failure(self) -> None:
         self._import_proton("proton-pl", {"split_mode": "exclude"})
@@ -629,6 +666,163 @@ class TestHelperUnit(HelperTestBase):
         self.assertNotEqual(rc, 0)
         self.assertEqual(resp["error_code"], "INTERNAL_ERROR")
         self.assertNotEqual(resp["error_code"], "LOCK_ERROR")
+
+    def test_restore_creates_backup_and_preserves_undo_history_and_retention(self) -> None:
+        self._import_proton("proton-pl")
+        self.helper.dispatch(["save", "proton-pl"], json.dumps({"mtu": 1380}))
+        self.helper.dispatch(["save", "proton-pl"], json.dumps({"mtu": 1400}))
+
+        # Restore back 1 (do mtu=1380) -> musi utworzyc nowa kopie stanu sprzed restore (mtu=1400)
+        rc_r, resp_r = self.helper.dispatch(["restore", "proton-pl", "back", "1"])
+        self.assertEqual(rc_r, 0)
+        new_bak = resp_r["data"]["backup_file"]
+        self.assertIsNotNone(new_bak)
+        self.assertNotEqual(new_bak, resp_r["data"]["restored_from"])
+        self.assertTrue((self.env.wg_dir / str(new_bak)).is_file())
+
+        # Teraz restore back 1 powinien przywrocic stan sprzed pierwszego restore (mtu=1400)
+        rc_undo, _ = self.helper.dispatch(["restore", "proton-pl", "back", "1"])
+        self.assertEqual(rc_undo, 0)
+        self.assertEqual(json.loads((self.env.profiles_dir / "proton-pl.json").read_text())["mtu"], 1400)
+
+        # Retencja po wielu krokach oznacza wygasle wpisy w manifescie
+        for i in range(12):
+            self.helper.dispatch(["save", "proton-pl"], json.dumps({"mtu": 1300 + i}))
+        manifest = json.loads(self.env.manifest_file.read_text(encoding="utf-8"))
+        expired = [e for e in manifest["entries"] if e.get("backup_expired") is True]
+        self.assertGreaterEqual(len(expired), 1)
+        self.assertTrue(all(e["backup_file"] is None for e in expired))
+
+    def test_delete_aborts_on_stop_failure_and_handles_disabled_vs_disable_failure(self) -> None:
+        self._import_proton("prof-act")
+        self._add_sys_iface("prof-act", is_wg=True)
+
+        # Blad systemctl stop -> przerywa bez usuwania plikow
+        self.runner.fail_on[("systemctl", "stop", "wg-quick@prof-act")] = 1
+        rc_stop_fail, resp_stop_fail = self.helper.dispatch(["delete", "prof-act", "purge"])
+        self.assertNotEqual(rc_stop_fail, 0)
+        self.assertEqual(resp_stop_fail["error_code"], "SYSTEMCTL_ERROR")
+        self.assertTrue((self.env.wg_dir / "prof-act.conf").is_file())
+        self.assertTrue((self.env.profiles_dir / "prof-act.json").is_file())
+
+        # Wylaczona usluga (is-enabled -> disabled) przechodzi poprawnie bez bledu
+        self.runner.fail_on.clear()
+        self.runner.enabled_units.discard("wg-quick@prof-act")
+        rc_ok, _ = self.helper.dispatch(["delete", "prof-act", "purge"])
+        self.assertEqual(rc_ok, 0)
+        self.assertFalse((self.env.wg_dir / "prof-act.conf").exists())
+
+        # Wlaczona usluga + blad systemctl disable -> przerywa przed usunieciem plikow
+        self._import_proton("prof-en")
+        self.runner.enabled_units.add("wg-quick@prof-en")
+        self.runner.fail_on[("systemctl", "disable", "wg-quick@prof-en")] = 1
+        rc_dis_fail, resp_dis_fail = self.helper.dispatch(["delete", "prof-en", "archive"])
+        self.assertNotEqual(rc_dis_fail, 0)
+        self.assertEqual(resp_dis_fail["error_code"], "SYSTEMCTL_ERROR")
+        self.assertTrue((self.env.wg_dir / "prof-en.conf").is_file())
+        self.assertTrue((self.env.profiles_dir / "prof-en.json").is_file())
+
+    def test_adopt_import_prevents_overwrite_but_allows_same_unmanaged_file(self) -> None:
+        self._import_proton("existing")
+        (self.env.wg_dir / "other.conf").write_text(SAMPLE_PROTON_CONF, encoding="utf-8")
+
+        # Proba nadpisania istniejacego zarzadzanego profilu -> blad
+        rc_ov, resp_ov = self.helper.dispatch(
+            ["adopt", "import", "existing"],
+            json.dumps({"source_filename": "other.conf"}),
+        )
+        self.assertNotEqual(rc_ov, 0)
+        self.assertEqual(resp_ov["error_code"], "INVALID_ARGS")
+
+        # Legalna adopcja niezarzadzanego foo.conf pod nazwa foo -> sukces
+        (self.env.wg_dir / "foo.conf").write_text(SAMPLE_PROTON_CONF, encoding="utf-8")
+        rc_ok, _ = self.helper.dispatch(
+            ["adopt", "import", "foo"],
+            json.dumps({"source_filename": "foo.conf"}),
+        )
+        self.assertEqual(rc_ok, 0)
+        self.assertTrue((self.env.wg_dir / "foo.conf.VPNbak0").is_file())
+        self.assertTrue((self.env.profiles_dir / "foo.json").is_file())
+
+    def test_split_routing_collision_partial_interrupt_reapply_and_foreign_pref90(self) -> None:
+        self._import_proton("proton-pl", {"split_mode": "only_in_tunnel"})
+
+        # Obca regula pref 90 powoduje wykrycie kolizji przy hook-up
+        self.runner.ip4_rules = ["90:\tfrom 10.0.0.0/8 lookup 200"]
+        rc_col, resp_col = self.helper.dispatch(["hook-up", "proton-pl"])
+        self.assertNotEqual(rc_col, 0)
+        self.assertIn("kolizje", resp_col["message"].lower())
+        # Obca regula pref 90 nadal nienaruszona
+        self.assertEqual(self.runner.ip4_rules, ["90:\tfrom 10.0.0.0/8 lookup 200"])
+
+        # Bez kolizji: hook-up + ponowny reapply dziala idempotentnie (brak duplikatow)
+        self.runner.ip4_rules.clear()
+        rc_up1, _ = self.helper.dispatch(["hook-up", "proton-pl"])
+        self.assertEqual(rc_up1, 0)
+        count_after_first = len(self.runner.ip4_rules)
+        rc_up2, _ = self.helper.dispatch(["hook-up", "proton-pl"])
+        self.assertEqual(rc_up2, 0)
+        self.assertEqual(len(self.runner.ip4_rules), count_after_first)
+
+        # Symulacja przerwania w polowie dodawania regul + obca regula pref 90 w systemie
+        self.runner.ip4_rules.append("90:\tfrom 10.0.0.0/8 lookup 200")
+        rc_down, _ = self.helper.dispatch(["hook-down", "proton-pl"])
+        self.assertEqual(rc_down, 0)
+        self.assertEqual(self.runner.ip4_rules, ["90:\tfrom 10.0.0.0/8 lookup 200"])
+
+    def test_save_and_restore_rollback_on_systemctl_failure_and_manifest_warning(self) -> None:
+        self._import_proton("proton-pl")
+        self._add_sys_iface("proton-pl", is_wg=True)
+        orig_conf = (self.env.wg_dir / "proton-pl.conf").read_text(encoding="utf-8")
+
+        # 1. Blad systemctl start w save -> rollback plikow + brak wpisu w manifescie
+        self.runner.fail_on[("systemctl", "start", "wg-quick@proton-pl")] = 1
+        rc_fail, resp_fail = self.helper.dispatch(
+            ["save", "proton-pl"],
+            json.dumps({"mtu": 1350, "reapply_if_active": True}),
+        )
+        self.assertNotEqual(rc_fail, 0)
+        self.assertEqual(resp_fail["error_code"], "SYSTEMCTL_ERROR")
+        self.assertEqual((self.env.wg_dir / "proton-pl.conf").read_text(encoding="utf-8"), orig_conf)
+        self.assertIsNone(json.loads((self.env.profiles_dir / "proton-pl.json").read_text())["mtu"])
+        manifest = json.loads(self.env.manifest_file.read_text(encoding="utf-8"))
+        self.assertEqual(len(manifest["entries"]), 1)
+
+        # 2. Blad systemctl stop w restore -> rollback plikow
+        self.runner.fail_on.clear()
+        self.helper.dispatch(["save", "proton-pl"], json.dumps({"mtu": 1380}))
+        self.runner.fail_on[("systemctl", "stop", "wg-quick@proton-pl")] = 1
+        rc_rest_fail, _ = self.helper.dispatch(["restore", "proton-pl", "original"])
+        self.assertNotEqual(rc_rest_fail, 0)
+        self.assertEqual(json.loads((self.env.profiles_dir / "proton-pl.json").read_text())["mtu"], 1380)
+
+    def test_status_split_routing_ok_validation(self) -> None:
+        self._import_proton("proton-pl", {"split_mode": "only_in_tunnel"})
+        self._add_sys_iface("proton-pl", is_wg=True)
+        self.helper.dispatch(["hook-up", "proton-pl"])
+        self.runner.nft_table_json = json.dumps(
+            {
+                "nftables": [
+                    {
+                        "table": {
+                            "family": "inet",
+                            "name": "wg_gui",
+                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
+                        }
+                    },
+                    {"rule": {"expr": [{"match": {"left": {"meta": {"key": "mark"}}, "right": 256}}, {"oifname": "proton-pl"}]}},
+                ]
+            }
+        )
+        rc_ok, resp_ok = self.helper.dispatch(["status"])
+        self.assertEqual(rc_ok, 0)
+        self.assertTrue(resp_ok["data"]["split_routing_ok"])
+
+        # Usuniecie blackhole z tabeli 51825 -> split_routing_ok=False
+        self.runner.table_51825_routes = ["default dev proton-pl metric 100"]
+        rc_bad, resp_bad = self.helper.dispatch(["status"])
+        self.assertEqual(rc_bad, 0)
+        self.assertFalse(resp_bad["data"]["split_routing_ok"])
 
 
 if __name__ == "__main__":

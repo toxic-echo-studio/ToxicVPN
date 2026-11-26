@@ -49,6 +49,9 @@ class TestSplitRun(unittest.TestCase):
         self.exec_calls: list[tuple[str, list[str]]] = []
         self.cmd_calls: list[list[str]] = []
         self.convenient_nft_present: Any = None
+        self.status_active_ifaces: list[str] = ["proton-pl"]
+        self.status_nft_meta: dict[str, Any] = {"profile": "proton-pl", "mode": "only_in_tunnel"}
+        self.status_split_routing_ok: bool = True
         self.active_gids = [1000, 987]
         self.group_exists = True
         self.group_members = ["mighn"]
@@ -85,7 +88,12 @@ class TestSplitRun(unittest.TestCase):
                     {
                         "ok": True,
                         "command": "status",
-                        "data": {"nft_table_present": bool(self.convenient_nft_present)},
+                        "data": {
+                            "nft_table_present": bool(self.convenient_nft_present),
+                            "active_interfaces": list(self.status_active_ifaces),
+                            "nft_meta": dict(self.status_nft_meta),
+                            "split_routing_ok": self.status_split_routing_ok,
+                        },
                     }
                 ),
             )
@@ -171,6 +179,56 @@ class TestSplitRun(unittest.TestCase):
         rc2 = self.mod.run_split_cli(["--allow-without-vpn", "--", "echo", "ok"], self.env)
         self.assertEqual(rc2, 1)
         self.assertIn("Przeloguj sesję XFCE", self.stderr.getvalue())
+
+    def test_status_unknown_blocks_fail_closed(self) -> None:
+        self._enable_wg_iface("proton-pl")
+        self.convenient_nft_present = None  # np. tryb Polkit bez sudoers -> sudo -n rc=1
+        rc = self.mod.run_split_cli(["--require-vpn", "--", "firefox"], self.env)
+        self.assertEqual(rc, 77)
+        self.assertEqual(self.exec_calls, [])
+
+    def test_profiles_dir_permission_error_and_corrupt_json_fail_closed(self) -> None:
+        # Uszkodzony JSON w profiles_dir bez flag -> fail-closed (exit 77 gdy brak WG)
+        bad_json = self.profiles_dir / "broken.json"
+        bad_json.write_text("{not-valid-json", encoding="utf-8")
+        rc_corrupt = self.mod.run_split_cli(["--", "echo", "ok"], self.env)
+        self.assertEqual(rc_corrupt, 77)
+        self.assertEqual(self.exec_calls, [])
+        bad_json.unlink()
+
+        # Brak uprawnien odczytu profiles_dir -> fail-closed (exit 77 gdy brak WG)
+        import os
+
+        if os.geteuid() != 0:
+            self.profiles_dir.chmod(0o000)
+            try:
+                rc_perm = self.mod.run_split_cli(["--", "echo", "ok"], self.env)
+                self.assertEqual(rc_perm, 77)
+                self.assertEqual(self.exec_calls, [])
+            finally:
+                self.profiles_dir.chmod(0o755)
+
+    def test_mismatched_profile_or_incomplete_routing_blocks(self) -> None:
+        self._enable_wg_iface("other-wg")
+        self.convenient_nft_present = True
+        self.status_active_ifaces = ["other-wg"]
+        self.status_nft_meta = {"profile": "proton-pl", "mode": "only_in_tunnel"}
+        self.status_split_routing_ok = True
+        rc_mismatch = self.mod.run_split_cli(["--require-vpn", "--", "firefox"], self.env)
+        self.assertEqual(rc_mismatch, 77)
+
+        # Wlasciwy interfejs, ale tryb exclude zamiast only_in_tunnel -> blokada
+        self._enable_wg_iface("proton-pl")
+        self.status_active_ifaces = ["proton-pl"]
+        self.status_nft_meta = {"profile": "proton-pl", "mode": "exclude"}
+        rc_mode = self.mod.run_split_cli(["--require-vpn", "--", "firefox"], self.env)
+        self.assertEqual(rc_mode, 77)
+
+        # Wlasciwy tryb, ale split_routing_ok=False -> blokada
+        self.status_nft_meta = {"profile": "proton-pl", "mode": "only_in_tunnel"}
+        self.status_split_routing_ok = False
+        rc_route = self.mod.run_split_cli(["--require-vpn", "--", "firefox"], self.env)
+        self.assertEqual(rc_route, 77)
 
 
 if __name__ == "__main__":

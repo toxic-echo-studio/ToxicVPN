@@ -14,6 +14,7 @@ import json
 import os
 import pwd
 import shlex
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -92,24 +93,51 @@ def _has_active_wg_interface(sys_class_net: Path) -> bool:
     return False
 
 
+def _has_specific_wg_interface(sys_class_net: Path, iface: str) -> bool:
+    if not iface or "/" in iface or "\\" in iface or iface in (".", ".."):
+        return False
+    uevent = sys_class_net / iface / "uevent"
+    try:
+        text = uevent.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return any(line.strip() == "DEVTYPE=wireguard" for line in text.splitlines())
+
+
 def _any_profile_only_in_tunnel(profiles_dir: Path) -> bool:
     try:
-        if not profiles_dir.is_dir():
-            return False
-        for path in profiles_dir.glob("*.json"):
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and data.get("split_mode") == "only_in_tunnel":
-                    return True
-            except (OSError, json.JSONDecodeError):
-                continue
-    except PermissionError:
+        st = os.stat(profiles_dir)
+    except FileNotFoundError:
         return False
+    except OSError:
+        # Fail-closed przy braku dostepu (np. PermissionError) lub bledzie odczytu
+        return True
+
+    if not stat.S_ISDIR(st.st_mode):
+        return True
+
+    try:
+        with os.scandir(profiles_dir) as it:
+            entries = list(it)
+    except OSError:
+        return True
+
+    for entry in entries:
+        if not entry.name.endswith(".json"):
+            continue
+        try:
+            data = json.loads(Path(entry.path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return True
+        if not isinstance(data, dict):
+            return True
+        if data.get("split_mode") == "only_in_tunnel":
+            return True
     return False
 
 
-def _check_convenient_nft_status(env: SplitRunEnv) -> Optional[bool]:
-    """Jesli tryb wygodny dziala, zwraca stan nft_table_present; inaczej None."""
+def _fetch_helper_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
+    """Pobiera pelny status z wg-gui-helper; zwraca dict lub None przy bledzie/braku uprawnien."""
     res = env.cmd_runner(["sudo", "-n", env.helper_path, "status"])
     if res.returncode != 0:
         return None
@@ -119,8 +147,8 @@ def _check_convenient_nft_status(env: SplitRunEnv) -> Optional[bool]:
         return None
     if isinstance(payload, dict) and payload.get("ok") is True:
         data = payload.get("data")
-        if isinstance(data, dict) and "nft_table_present" in data:
-            return bool(data["nft_table_present"])
+        if isinstance(data, dict):
+            return data
     return None
 
 
@@ -206,11 +234,40 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
             _notify_user(e, t("split_run.vpn_inactive_title"), msg)
             return GATING_EXIT_CODE
 
-        nft_present = _check_convenient_nft_status(e)
-        if nft_present is False:
+        status_data = _fetch_helper_status(e)
+        if status_data is None:
+            msg = t("split_run.status_unknown_msg")
+            e.stderr.write(msg + "\n")
+            _notify_user(e, t("split_run.status_unknown_title"), msg)
+            return GATING_EXIT_CODE
+
+        if status_data.get("nft_table_present") is not True:
             msg = t("split_run.nft_missing_msg")
             e.stderr.write(msg + "\n")
             _notify_user(e, t("split_run.nft_missing_title"), msg)
+            return GATING_EXIT_CODE
+
+        nft_meta = status_data.get("nft_meta")
+        active_ifaces = status_data.get("active_interfaces")
+        active_profile = nft_meta.get("profile") if isinstance(nft_meta, dict) else None
+        if (
+            not isinstance(nft_meta, dict)
+            or nft_meta.get("mode") != "only_in_tunnel"
+            or not isinstance(active_profile, str)
+            or not active_profile
+            or not isinstance(active_ifaces, list)
+            or active_profile not in active_ifaces
+            or not _has_specific_wg_interface(e.sys_class_net, active_profile)
+        ):
+            msg = t("split_run.profile_mismatch_msg")
+            e.stderr.write(msg + "\n")
+            _notify_user(e, t("split_run.profile_mismatch_title"), msg)
+            return GATING_EXIT_CODE
+
+        if status_data.get("split_routing_ok") is not True:
+            msg = t("split_run.routing_incomplete_msg")
+            e.stderr.write(msg + "\n")
+            _notify_user(e, t("split_run.routing_incomplete_title"), msg)
             return GATING_EXIT_CODE
 
     # 3. Uruchomienie aplikacji w grupie wg-split bez interpolacji powloki
