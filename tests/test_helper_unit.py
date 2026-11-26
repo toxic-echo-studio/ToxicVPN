@@ -297,6 +297,37 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(rc_c_ok, 0)
         self.assertEqual(resp_c_ok["data"]["profile_json"]["profile_kind"], "custom")
 
+    def test_save_with_conf_text_null_preserves_keys_and_reapplies_active(self) -> None:
+        self._import_proton("proton-pl")
+        self._add_sys_iface("proton-pl", is_wg=True)
+        self.runner.calls.clear()
+
+        payload = {
+            "is_import": False,
+            "conf_text": None,
+            "reapply_if_active": True,
+            "settings": {
+                "block_lan": True,
+                "mtu": 1380,
+                "split_mode": "only_in_tunnel",
+            },
+        }
+        rc, resp = self.helper.dispatch(["save", "proton-pl"], json.dumps(payload))
+        self.assertEqual(rc, 0)
+        self.assertTrue(resp["data"]["reapplied"])
+        self.assertTrue(resp["data"]["profile_json"]["block_lan"])
+        self.assertEqual(resp["data"]["profile_json"]["mtu"], 1380)
+        self.assertEqual(resp["data"]["profile_json"]["split_mode"], "only_in_tunnel")
+
+        conf_text = (self.env.wg_dir / "proton-pl.conf").read_text(encoding="utf-8")
+        self.assertIn("PrivateKey = TEST_PRIVATE_KEY_NEVER_LEAK_1234567890=", conf_text)
+        self.assertIn("AllowedIPs = 0.0.0.0/0, ::/0", conf_text)
+        self.assertIn("Table = off", conf_text)
+        self.assertIn("# WG-GUI-DISABLED-DNS: DNS = 10.2.0.1, 2001:db8::1", conf_text)
+        self.assertIn("MTU = 1380", conf_text)
+        self.assertTrue(any(argv == ["systemctl", "stop", "wg-quick@proton-pl"] for argv, _ in self.runner.calls))
+        self.assertTrue(any(argv == ["systemctl", "start", "wg-quick@proton-pl"] for argv, _ in self.runner.calls))
+
     def test_adopt_scan_and_import(self) -> None:
         self.env.wg_dir.mkdir(parents=True, exist_ok=True)
         long_file = self.env.wg_dir / "wg-PL-FREE-102-protonvpn.conf"

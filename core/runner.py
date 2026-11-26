@@ -233,7 +233,7 @@ class HelperRunner:
         try_sudo: bool = True,
         allow_pkexec: bool = True,
     ) -> RunnerResult:
-        args = [profile] if profile else [""]
+        args = [profile] if profile else []
         return self.run_helper("status", args, try_sudo=try_sudo, allow_pkexec=allow_pkexec)
 
     def up(self, profile: str, *, try_sudo: bool = True, allow_pkexec: bool = True) -> RunnerResult:

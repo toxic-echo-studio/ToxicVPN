@@ -1,0 +1,120 @@
+"""Czysta logika prezentacyjna UI (bez importu gi - w pelni testowalna w stdlib)."""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Optional
+
+
+def format_bytes(num_bytes: int) -> str:
+    """Formatuje liczbe bajtow na czytelna jednostke binarna (B, KiB, MiB, GiB, TiB)."""
+    val = max(0, int(num_bytes))
+    units = ("B", "KiB", "MiB", "GiB", "TiB")
+    idx = 0
+    fval = float(val)
+    while fval >= 1024.0 and idx < len(units) - 1:
+        fval /= 1024.0
+        idx += 1
+    if idx == 0:
+        return f"{int(fval)} B"
+    return f"{fval:.1f} {units[idx]}"
+
+
+def format_rate(bytes_per_sec: float) -> str:
+    """Formatuje przeplywnosc w bajtach/s na czytelna jednostke."""
+    rate = max(0.0, float(bytes_per_sec))
+    if rate < 1024.0:
+        return f"{int(round(rate))} B/s"
+    units = ("KiB/s", "MiB/s", "GiB/s")
+    val = rate / 1024.0
+    idx = 0
+    while val >= 1024.0 and idx < len(units) - 1:
+        val /= 1024.0
+        idx += 1
+    return f"{val:.1f} {units[idx]}"
+
+
+def format_handshake_age(epoch_ts: int, now_ts: Optional[float] = None) -> str:
+    """Formatuje wiek ostatniego handshake WireGuard."""
+    if not epoch_ts or epoch_ts <= 0:
+        return "Brak handshake"
+    ref = time.time() if now_ts is None else float(now_ts)
+    delta = max(0, int(ref - epoch_ts))
+    if delta < 60:
+        return f"{delta} s temu"
+    if delta < 3600:
+        return f"{delta // 60} min temu"
+    hours = delta // 3600
+    mins = (delta % 3600) // 60
+    return f"{hours} godz. {mins} min temu"
+
+
+def kill_switch_label(split_mode: str) -> str:
+    """Zwraca dynamiczna etykiete przelacznika Kill Switch zaleznie od split_mode."""
+    if split_mode == "only_in_tunnel":
+        return "Strict Split (blokuje wyciek aplikacji wg-split poza tunel)"
+    return "Sesyjny Kill Switch (blokuje wyciek ruchu tunelowanego)"
+
+
+def compute_action_state(
+    helper_status: str,
+    selected_profile: Optional[str],
+    active_profile: Optional[str],
+    busy: bool,
+) -> dict[str, Any]:
+    """Wyznacza stan i etykiete glownego przycisku akcji oraz dostepnosc edycji."""
+    helper_ok = helper_status == "ok"
+    can_modify = helper_ok and not busy
+
+    if not selected_profile:
+        return {
+            "action": None,
+            "button_label": "Wlacz VPN",
+            "can_execute": False,
+            "can_modify": can_modify,
+        }
+
+    if active_profile is None:
+        return {
+            "action": "up",
+            "button_label": "Wlacz VPN",
+            "can_execute": can_modify,
+            "can_modify": can_modify,
+        }
+
+    if active_profile == selected_profile:
+        return {
+            "action": "down",
+            "button_label": "Wylacz VPN",
+            "can_execute": can_modify,
+            "can_modify": can_modify,
+        }
+
+    return {
+        "action": "switch",
+        "button_label": "Przelacz profil",
+        "can_execute": can_modify,
+        "can_modify": can_modify,
+    }
+
+
+def format_nft_flags(nft_meta: Optional[dict[str, Any]]) -> list[tuple[str, bool]]:
+    """Buduje liste pigułek flag odczytanych z komentarza tabeli nftables."""
+    if not nft_meta:
+        return [
+            ("KS: ?", False),
+            ("IPv6: ?", False),
+            ("LAN: ?", False),
+            ("Split: ?", False),
+        ]
+    ks_on = bool(nft_meta.get("kill_switch", False))
+    ipv6_on = bool(nft_meta.get("block_ipv6", False))
+    lan_on = bool(nft_meta.get("block_lan", False))
+    mode = str(nft_meta.get("mode", "off"))
+    split_on = mode in ("exclude", "only_in_tunnel", "switching")
+    return [
+        (f"KS: {'ON' if ks_on else 'OFF'}", ks_on),
+        (f"IPv6: {'BLOCK' if ipv6_on else 'ALLOW'}", ipv6_on),
+        (f"LAN: {'BLOCK' if lan_on else 'ALLOW'}", lan_on),
+        (f"Split: {mode}", split_on),
+    ]

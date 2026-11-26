@@ -97,7 +97,7 @@ def _any_profile_only_in_tunnel(profiles_dir: Path) -> bool:
 
 def _check_convenient_nft_status(env: SplitRunEnv) -> Optional[bool]:
     """Jesli tryb wygodny dziala, zwraca stan nft_table_present; inaczej None."""
-    res = env.cmd_runner(["sudo", "-n", env.helper_path, "status", ""])
+    res = env.cmd_runner(["sudo", "-n", env.helper_path, "status"])
     if res.returncode != 0:
         return None
     try:

@@ -1,0 +1,147 @@
+"""Testy smoke i logiki prezentacyjnej UI dla wg-gui."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from ui import helpers
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestUiHelpers(unittest.TestCase):
+    """Testuje czysta logike prezentacyjna w ui/helpers.py (bez gi)."""
+
+    def test_format_bytes_and_rate(self) -> None:
+        self.assertEqual(helpers.format_bytes(0), "0 B")
+        self.assertEqual(helpers.format_bytes(512), "512 B")
+        self.assertEqual(helpers.format_bytes(1536), "1.5 KiB")
+        self.assertEqual(helpers.format_bytes(5 * 1024 * 1024), "5.0 MiB")
+
+        self.assertEqual(helpers.format_rate(0.0), "0 B/s")
+        self.assertEqual(helpers.format_rate(2048.0), "2.0 KiB/s")
+        self.assertEqual(helpers.format_rate(3 * 1024 * 1024), "3.0 MiB/s")
+
+    def test_format_handshake_age(self) -> None:
+        self.assertEqual(helpers.format_handshake_age(0, 1000.0), "Brak handshake")
+        self.assertEqual(helpers.format_handshake_age(980, 1000.0), "20 s temu")
+        self.assertEqual(helpers.format_handshake_age(820, 1000.0), "3 min temu")
+        self.assertEqual(helpers.format_handshake_age(1000, 8200.0), "2 godz. 0 min temu")
+
+    def test_kill_switch_label_all_modes(self) -> None:
+        self.assertIn("Sesyjny Kill Switch", helpers.kill_switch_label("off"))
+        self.assertIn("Sesyjny Kill Switch", helpers.kill_switch_label("exclude"))
+        self.assertIn("Strict Split", helpers.kill_switch_label("only_in_tunnel"))
+
+    def test_compute_action_state(self) -> None:
+        # Brak helpera
+        s_missing = helpers.compute_action_state("missing", "p1", None, False)
+        self.assertFalse(s_missing["can_execute"])
+        self.assertFalse(s_missing["can_modify"])
+
+        # Rozlaczony
+        s_up = helpers.compute_action_state("ok", "p1", None, False)
+        self.assertEqual(s_up["action"], "up")
+        self.assertEqual(s_up["button_label"], "Wlacz VPN")
+        self.assertTrue(s_up["can_execute"])
+
+        # Ten sam aktywny -> Wylacz
+        s_down = helpers.compute_action_state("ok", "p1", "p1", False)
+        self.assertEqual(s_down["action"], "down")
+        self.assertEqual(s_down["button_label"], "Wylacz VPN")
+        self.assertTrue(s_down["can_execute"])
+
+        # Inny aktywny -> Przelacz
+        s_sw = helpers.compute_action_state("ok", "p2", "p1", False)
+        self.assertEqual(s_sw["action"], "switch")
+        self.assertEqual(s_sw["button_label"], "Przelacz profil")
+        self.assertTrue(s_sw["can_execute"])
+
+        # Zajety
+        s_busy = helpers.compute_action_state("ok", "p1", None, True)
+        self.assertFalse(s_busy["can_execute"])
+        self.assertFalse(s_busy["can_modify"])
+
+    def test_format_nft_flags(self) -> None:
+        flags_empty = helpers.format_nft_flags(None)
+        self.assertEqual(len(flags_empty), 4)
+        self.assertTrue(all(not on for _, on in flags_empty))
+
+        flags = helpers.format_nft_flags(
+            {"kill_switch": True, "block_ipv6": True, "block_lan": False, "mode": "exclude"}
+        )
+        self.assertEqual(flags[0], ("KS: ON", True))
+        self.assertEqual(flags[1], ("IPv6: BLOCK", True))
+        self.assertEqual(flags[2], ("LAN: ALLOW", False))
+        self.assertEqual(flags[3], ("Split: exclude", True))
+
+
+class TestAssetsAndUiCompilation(unittest.TestCase):
+    """Weryfikuje zasoby wizualne, kompilacje UI oraz opcjonalny import GTK3."""
+
+    def test_svg_xml_and_css_selectors(self) -> None:
+        svg_path = PROJECT_ROOT / "assets" / "wg-gui.svg"
+        tree = ET.parse(str(svg_path))
+        root = tree.getroot()
+        self.assertTrue(root.tag.endswith("svg"))
+        self.assertEqual(root.attrib.get("viewBox"), "0 0 64 64")
+
+        css_text = (PROJECT_ROOT / "assets" / "style.css").read_text(encoding="utf-8")
+        for selector in (
+            ".status-card",
+            ".alarm-banner",
+            ".warning-box",
+            ".mono-editor",
+            ".mono-readonly",
+            ".pill-connected",
+            ".pill-disconnected",
+            ".pill-danger",
+            ".flag-badge",
+        ):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, css_text)
+
+    def test_py_compile_ui_and_entrypoint(self) -> None:
+        files = [PROJECT_ROOT / "wg-gui.py", *sorted((PROJECT_ROOT / "ui").glob("*.py"))]
+        proc = subprocess.run(
+            [sys.executable, "-m", "py_compile", *(str(p) for p in files)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+
+    def test_system_gtk3_ui_import_smoke(self) -> None:
+        sys_py = Path("/usr/bin/python3")
+        if not sys_py.is_file():
+            return
+        probe = subprocess.run(
+            [str(sys_py), "-c", "import gi; gi.require_version('Gtk', '3.0')"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode != 0:
+            # Host bez python3-gi - pomijamy bez falszywego bledu w .venv
+            return
+
+        smoke_code = (
+            f"import sys; sys.path.insert(0, {str(PROJECT_ROOT)!r}); "
+            "from ui import helpers, backup_dialog, diagnostics_view, profile_editor, split_tunnel_view, main_window; "
+            "assert hasattr(main_window, 'MainWindow')"
+        )
+        res = subprocess.run(
+            [str(sys_py), "-c", smoke_code],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -240,7 +240,7 @@ def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
 def probe_convenient_mode(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
     """Sprawdza tryb wygodny wylacznie przez sudo -n <helper> status (bez stat na /etc/sudoers.d/)."""
     e = env or ProbeEnv()
-    res = e.cmd_runner(["sudo", "-n", e.helper_path, "status", ""])
+    res = e.cmd_runner(["sudo", "-n", e.helper_path, "status"])
     if res.returncode != 0:
         return {"convenient_active": False, "status_data": None}
     try:

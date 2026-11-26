@@ -246,7 +246,7 @@ Każda podkomenda `wg-gui-helper` wypisuje na `stdout` pojedynczy obiekt JSON (k
 | 6 | `reapply <profil>` (1 arg.) | brak | `{"profile": str, "reapplied": true}` |
 | 7 | `hook-up <profil>` (1 arg.) | brak | `{"profile": str, "wan_dev": str, "split_mode": str, "nft_loaded": true}` |
 | 8 | `hook-down <profil>` (1 arg.) | brak | `{"profile": str, "switching": bool, "nft_removed": bool, "warnings": [str]}` |
-| 9 | `save <profil>` (1 arg.) | JSON z ustawieniami profilu (`settings` jak w `profiles/<profil>.json` bez `schema_version`/`updated_at`); przy imporcie nowego pliku z katalogu użytkownika dodatkowo `"is_import": true`, `"conf_text": str` oraz opcjonalnie `"original_filename": str \| null` | `{"profile": str, "step_id": int, "backup_file": str \| null, "profile_json": dict}` |
+| 9 | `save <profil>` (1 arg.) | JSON z ustawieniami profilu (`settings` jak w `profiles/<profil>.json` bez `schema_version`/`updated_at`, opcjonalnie `"reapply_if_active": bool`); przy edycji ustawien bez przesylania kluczy `"is_import": false`, `"conf_text": null` (helper wczytuje istniejacy `.conf` z dysku); przy imporcie lub Edytorze Raw `"conf_text": str` (oraz `"is_import": true` i opcjonalnie `"original_filename": str \| null` dla nowego profilu) | `{"profile": str, "step_id": int, "backup_file": str \| null, "profile_json": dict, "reapplied": bool}` |
 | 10 | `adopt scan` (1 arg.) lub `adopt import <profil>` (2 arg.) | `scan`: brak; `import`: JSON `{"source_filename": str, "settings": dict \| null}` (wyłącznie sama nazwa pliku w `/etc/wireguard/`, bez `/` ani `..`, walidowana przez `SOURCE_FILENAME_REGEX`, otwierana przez `O_RDONLY \| O_NOFOLLOW` + `fstat`) | `scan`: `{"unmanaged_files": [{"name": str, "valid_name": bool, "profile_kind": str, "has_forbidden": bool, "suggested_profile": str}]}`; `import`: `{"profile": str, "profile_kind": str, "step_id": int, "backup_file": str}` |
 | 11 | `delete <profil> <archive\|purge>` (2 arg.) | brak | `{"profile": str, "mode": "archive" \| "purge", "archived_to": str \| null, "step_id": int}` |
 | 12 | `restore <profil> original` (2 arg.) lub `restore <profil> back <N>` (3 arg.) lub `restore <profil> step <STEP_ID>` (3 arg.) | brak | `{"profile": str, "restored_from": str, "step_id": int}` |
@@ -264,7 +264,7 @@ Plik tworzony z uprawnieniami `root:root`, tryb `0440`, wyłącznie po pozytywny
 ```sudoers
 # Managed by wg-gui-helper (convenient mode)
 Defaults:<USERNAME> !requiretty
-<USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper status ""
+<USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper status
 <USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper status *
 <USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper up *
 <USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper down *

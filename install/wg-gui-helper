@@ -1558,7 +1558,13 @@ class WgGuiHelper:
             orig_filename = payload.get("original_filename")
         else:
             prev_conf_raw = safe_read_root_file(conf_path, self.env)
-            raw_conf = prev_conf_raw
+            conf_text_arg = payload.get("conf_text")
+            if conf_text_arg is None:
+                raw_conf = prev_conf_raw
+            elif isinstance(conf_text_arg, str) and conf_text_arg.strip():
+                raw_conf = conf_text_arg
+            else:
+                raise HelperError("INVALID_ARGS", "Pole conf_text musi byc null lub niepustym stringiem.")
             existing_meta = self._load_profile_json(profile)
             orig_filename = None
 
@@ -1598,11 +1604,27 @@ class WgGuiHelper:
         )
         self._enforce_backup_retention(profile)
 
+        reapplied = False
+        reapply_if_active = bool(payload.get("reapply_if_active", False))
+        if reapply_if_active and profile in self._list_active_wg_interfaces():
+            if prev_conf_raw is not None and rendered_conf != prev_conf_raw:
+                self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
+                start_res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
+                if start_res.returncode != 0:
+                    raise HelperError(
+                        "SYSTEMCTL_ERROR",
+                        f"Blad przeladowania {profile} po zapisie: {start_res.stderr.strip()}",
+                    )
+            else:
+                self._apply_hook_up_internal(profile)
+            reapplied = True
+
         return {
             "profile": profile,
             "step_id": step_id,
             "backup_file": backup_name,
             "profile_json": profile_meta,
+            "reapplied": reapplied,
         }
 
     def cmd_adopt(self, args: list[str], stdin_text: str) -> dict[str, Any]:
@@ -1879,7 +1901,7 @@ class WgGuiHelper:
         sudoers_content = (
             "# Managed by wg-gui-helper (convenient mode)\n"
             f"Defaults:{username} !requiretty\n"
-            f'{username} ALL=(root) NOPASSWD: {hp} status ""\n'
+            f"{username} ALL=(root) NOPASSWD: {hp} status\n"
             f"{username} ALL=(root) NOPASSWD: {hp} status *\n"
             f"{username} ALL=(root) NOPASSWD: {hp} up *\n"
             f"{username} ALL=(root) NOPASSWD: {hp} down *\n"

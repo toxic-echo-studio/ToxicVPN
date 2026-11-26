@@ -1,0 +1,158 @@
+/* wg-gui - ciemny motyw GTK3 pod XFCE */
+
+window {
+    background-color: #16191f;
+    color: #e6ebf2;
+}
+
+.status-card {
+    background-color: #1f242d;
+    border: 1px solid #303744;
+    border-radius: 10px;
+    padding: 14px;
+    margin: 8px 10px 6px 10px;
+}
+
+.panel-card {
+    background-color: #1d222a;
+    border: 1px solid #2c3340;
+    border-radius: 8px;
+    padding: 12px;
+    margin: 6px 0;
+}
+
+.alarm-banner {
+    background-color: #7f1d1d;
+    border: 1px solid #ef4444;
+    border-radius: 8px;
+    color: #ffffff;
+    padding: 10px 14px;
+    margin: 8px 10px 4px 10px;
+}
+
+.warning-box {
+    background-color: #2e2214;
+    border: 1px solid #d97706;
+    border-radius: 8px;
+    color: #fde68a;
+    padding: 10px 12px;
+    margin: 6px 0;
+}
+
+.pill-connected {
+    background-color: #14532d;
+    border: 1px solid #22c55e;
+    color: #dcfce7;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-weight: bold;
+}
+
+.pill-disconnected {
+    background-color: #272d38;
+    border: 1px solid #4b5563;
+    color: #d1d5db;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-weight: bold;
+}
+
+.pill-danger {
+    background-color: #7f1d1d;
+    border: 1px solid #f87171;
+    color: #fee2e2;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-weight: bold;
+}
+
+.pill-warn {
+    background-color: #78350f;
+    border: 1px solid #f59e0b;
+    color: #fef3c7;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-weight: bold;
+}
+
+.flag-badge {
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: bold;
+}
+
+.flag-badge-on {
+    background-color: #164e63;
+    border: 1px solid #06b6d4;
+    color: #cffafe;
+}
+
+.flag-badge-off {
+    background-color: #232832;
+    border: 1px solid #374151;
+    color: #9ca3af;
+}
+
+.mono-editor,
+.mono-editor text {
+    font-family: monospace;
+    font-size: 12px;
+    background-color: #12151a;
+    color: #e5e7eb;
+}
+
+.mono-readonly,
+.mono-readonly text {
+    font-family: monospace;
+    font-size: 12px;
+    background-color: #161b22;
+    color: #93c5fd;
+}
+
+.btn-primary {
+    background-image: none;
+    background-color: #2563eb;
+    border: 1px solid #3b82f6;
+    color: #ffffff;
+    font-weight: bold;
+    border-radius: 6px;
+    padding: 6px 14px;
+}
+
+.btn-primary:hover {
+    background-color: #1d4ed8;
+}
+
+.btn-danger {
+    background-image: none;
+    background-color: #b91c1c;
+    border: 1px solid #ef4444;
+    color: #ffffff;
+    font-weight: bold;
+    border-radius: 6px;
+    padding: 6px 14px;
+}
+
+.btn-danger:hover {
+    background-color: #991b1b;
+}
+
+.btn-subtle {
+    background-image: none;
+    background-color: #272e3a;
+    border: 1px solid #3f4859;
+    color: #e5e7eb;
+    border-radius: 6px;
+    padding: 5px 12px;
+}
+
+.dim-label {
+    color: #9ca3af;
+}
+
+.section-title {
+    font-weight: bold;
+    font-size: 13px;
+    color: #f3f4f6;
+}

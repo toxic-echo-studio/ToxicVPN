@@ -1,0 +1,275 @@
+"""Zakladka Diagnostyka i instalacja (bez wywolywania apt)."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
+
+from core import system_probe
+from core.runner import HelperRunner, RunnerResult
+
+
+class DiagnosticsView(Gtk.ScrolledWindow):
+    """Wyswietla stan systemu, tryb wygodny oraz gotowe do skopiowania bloki komend."""
+
+    def __init__(
+        self,
+        parent_window: Gtk.Window,
+        app_dir: Path,
+        runner: HelperRunner,
+        on_state_changed: Callable[[], None],
+        on_notify: Callable[[str], None],
+    ) -> None:
+        super().__init__()
+        self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        self.parent_window = parent_window
+        self.app_dir = app_dir
+        self.runner = runner
+        self.on_state_changed = on_state_changed
+        self.on_notify = on_notify
+        self._convenient_active = False
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        root.set_margin_start(12)
+        root.set_margin_end(12)
+        root.set_margin_top(10)
+        root.set_margin_bottom(12)
+        self.add(root)
+
+        # Gorny pasek odswiezania i trybu wygodnego
+        top_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_refresh = Gtk.Button(label="Odswiez diagnostyke")
+        self.btn_refresh.get_style_context().add_class("btn-subtle")
+        self.btn_refresh.connect("clicked", lambda _b: self.refresh_async())
+        top_box.pack_start(self.btn_refresh, False, False, 0)
+
+        self.convenient_label = Gtk.Label(label="Tryb wygodny (sudoers): sprawdzanie...")
+        self.convenient_label.set_xalign(0.0)
+        top_box.pack_start(self.convenient_label, True, True, 8)
+
+        self.btn_convenient = Gtk.Button(label="Wlacz tryb wygodny")
+        self.btn_convenient.get_style_context().add_class("btn-subtle")
+        self.btn_convenient.connect("clicked", self._on_toggle_convenient)
+        top_box.pack_end(self.btn_convenient, False, False, 0)
+        root.pack_start(top_box, False, False, 0)
+
+        # Lista wynikow kontroli
+        checks_title = Gtk.Label(label="Kontrole srodowiska i bezpieczenstwa")
+        checks_title.set_xalign(0.0)
+        checks_title.get_style_context().add_class("section-title")
+        root.pack_start(checks_title, False, False, 0)
+
+        self.checks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.checks_box.get_style_context().add_class("panel-card")
+        root.pack_start(self.checks_box, False, False, 0)
+
+        # Bloki komend do skopiowania
+        cmds_title = Gtk.Label(label="Gotowe polecenia administratora (tylko do skopiowania)")
+        cmds_title.set_xalign(0.0)
+        cmds_title.get_style_context().add_class("section-title")
+        root.pack_start(cmds_title, False, False, 0)
+
+        self.commands_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        root.pack_start(self.commands_box, False, False, 0)
+
+        self.refresh_async()
+
+    def refresh_async(self) -> None:
+        self.btn_refresh.set_sensitive(False)
+
+        def _worker() -> None:
+            report = system_probe.run_diagnostics(self.app_dir)
+            GLib.idle_add(self._apply_report, report)
+
+        threading.Thread(target=_worker, name="wg-diag", daemon=True).start()
+
+    def _add_check_row(self, status_tag: str, title: str, detail: str) -> None:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        pill = Gtk.Label(label=status_tag)
+        pill.set_size_request(95, -1)
+        if status_tag == "OK":
+            pill.get_style_context().add_class("pill-connected")
+        elif status_tag == "OSTRZEZENIE":
+            pill.get_style_context().add_class("pill-warn")
+        else:
+            pill.get_style_context().add_class("pill-danger")
+        row.pack_start(pill, False, False, 0)
+
+        lbl = Gtk.Label(label=f"{title}: {detail}")
+        lbl.set_xalign(0.0)
+        lbl.set_line_wrap(True)
+        row.pack_start(lbl, True, True, 0)
+        self.checks_box.pack_start(row, False, False, 2)
+
+    def _add_command_block(self, title: str, command_text: str) -> None:
+        if not command_text.strip():
+            return
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        card.get_style_context().add_class("panel-card")
+
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl = Gtk.Label(label=title)
+        lbl.set_xalign(0.0)
+        lbl.get_style_context().add_class("section-title")
+        hdr.pack_start(lbl, True, True, 0)
+
+        copy_btn = Gtk.Button(label="Kopiuj do schowka")
+        copy_btn.get_style_context().add_class("btn-subtle")
+        copy_btn.connect("clicked", lambda _b, txt=command_text, t=title: self._copy_to_clipboard(txt, t))
+        hdr.pack_end(copy_btn, False, False, 0)
+        card.pack_start(hdr, False, False, 0)
+
+        tv = Gtk.TextView()
+        tv.set_editable(False)
+        tv.set_cursor_visible(False)
+        tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        tv.get_style_context().add_class("mono-readonly")
+        tv.get_buffer().set_text(command_text)
+        card.pack_start(tv, False, False, 0)
+        self.commands_box.pack_start(card, False, False, 0)
+
+    def _copy_to_clipboard(self, text: str, label: str) -> None:
+        cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        cb.set_text(text, -1)
+        cb.store()
+        self.on_notify(f"Skopiowano do schowka: {label}")
+
+    def _apply_report(self, report: dict[str, Any]) -> None:
+        self.btn_refresh.set_sensitive(True)
+        for child in list(self.checks_box.get_children()):
+            self.checks_box.remove(child)
+        for child in list(self.commands_box.get_children()):
+            self.commands_box.remove(child)
+
+        helper = report["helper"]
+        h_status = helper["status"]
+        self._add_check_row(
+            "OK" if h_status == "ok" else "BRAK",
+            "Backend wg-gui-helper",
+            helper["message"],
+        )
+
+        self._add_check_row(
+            "OK" if report["policy_present"] else "BRAK",
+            "Polityka Polkit",
+            "Zainstalowana" if report["policy_present"] else "Brak pliku org.wggui.helper.policy",
+        )
+
+        agents = report["polkit_agents"]
+        self._add_check_row(
+            "OK" if agents else "OSTRZEZENIE",
+            "Agent Polkit w sesji",
+            ", ".join(agents) if agents else "Nie wykryto dzialajacego agenta Polkit (okienko hasla moze nie wyskoczyc)",
+        )
+
+        for tool in report["tools"]:
+            self._add_check_row(
+                "OK" if tool["present"] else "BRAK",
+                f"Narzedzie {tool['name']}",
+                f"{tool['role']} (pakiet: {tool['package']})",
+            )
+
+        self._add_check_row(
+            "OSTRZEZENIE" if report["primary_group_warning"] else "OK",
+            f"Grupa glowna ({report['primary_group']})",
+            (
+                "Wspoldzielona grupa 'users' - inni lokalni uzytkownicy moga czytac /var/lib/wg-gui/"
+                if report["primary_group_warning"]
+                else f"Izolowana grupa podstawowa uzytkownika '{report['username']}'"
+            ),
+        )
+
+        wgs = report["wg_split"]
+        if not wgs["exists"]:
+            self._add_check_row("BRAK", "Grupa wg-split", "Grupa nie istnieje w systemie")
+        elif wgs["relogin_needed"]:
+            self._add_check_row(
+                "OSTRZEZENIE",
+                "Grupa wg-split",
+                "Uzytkownik dodany w /etc/group, ale wymagane przelogowanie sesji XFCE",
+            )
+        elif wgs["active_in_session"]:
+            self._add_check_row("OK", "Grupa wg-split", "Aktywna w biezacej sesji")
+        else:
+            self._add_check_row("OSTRZEZENIE", "Grupa wg-split", "Uzytkownik nie nalezy do grupy wg-split")
+
+        self._add_check_row(
+            "OSTRZEZENIE" if report["stub_dns_detected"] else "OK",
+            "Lokalny stub DNS (/etc/resolv.conf)",
+            (
+                f"Wykryto {', '.join(report['stub_dns_servers'])} - Split DNS na porcie 53 moze wymagac wyjatku"
+                if report["stub_dns_detected"]
+                else "Brak lokalnego stuba 127.0.0.53 / 127.0.0.1"
+            ),
+        )
+
+        self._convenient_active = bool(report["convenient_active"])
+        if self._convenient_active:
+            self.convenient_label.set_text("Tryb wygodny (sudoers): AKTYWNY (status/up/down/switch/reapply bez hasla)")
+            self.btn_convenient.set_label("Wylacz tryb wygodny")
+        else:
+            self.convenient_label.set_text("Tryb wygodny (sudoers): WYLACZONY (pelna autoryzacja Polkit)")
+            self.btn_convenient.set_label("Wlacz tryb wygodny")
+        self.btn_convenient.set_sensitive(h_status == "ok")
+
+        cmds = report["commands"]
+        if cmds.get("apt_install"):
+            self._add_command_block("1. Brakujace pakiety Debian (sudo apt)", cmds["apt_install"])
+        self._add_command_block("2. Jednorazowy Bootstrap (instalacja helpera, Polkit i grupy)", cmds["bootstrap"])
+        self._add_command_block("3. Aktualizacja wg-gui-helper i polityki Polkit", cmds["update_helper"])
+        self._add_command_block("4. Tryb ratunkowy (emergency-reset + 1-liner)", cmds["emergency_reset"])
+        self._add_command_block("5. Pelna deinstalacja wg-gui", cmds["uninstall"])
+
+        self.show_all()
+
+    def _on_toggle_convenient(self, _btn: Gtk.Button) -> None:
+        target_enable = not self._convenient_active
+        if target_enable:
+            dlg = Gtk.MessageDialog(
+                transient_for=self.parent_window,
+                modal=True,
+                message_type=Gtk.MessageType.WARNING,
+                buttons=Gtk.ButtonsType.OK_CANCEL,
+                text="Ostrzezenie bezpieczenstwa - tryb wygodny (sudoers)",
+            )
+            dlg.format_secondary_text(
+                "Wlaczenie trybu wygodnego pozwala kazdemu procesowi na Twoim koncie "
+                "(w tym przegladarce uruchomionej w wg-split) wywolywac status, up, down, "
+                "switch oraz reapply bez hasla administratora.\n\n"
+                "Komendy modyfikujace pliki (save, adopt, delete, restore, convenient, "
+                "emergency-reset) nadal wymagaja Polkit. Kontynuowac?"
+            )
+            resp = dlg.run()
+            dlg.destroy()
+            if resp != Gtk.ResponseType.OK:
+                return
+
+        self.btn_convenient.set_sensitive(False)
+        self.runner.run_helper_async(
+            "convenient",
+            ["on" if target_enable else "off"],
+            try_sudo=False,
+            allow_pkexec=True,
+            dispatch_fn=GLib.idle_add,
+            on_done=self._on_convenient_done,
+        )
+
+    def _on_convenient_done(self, res: RunnerResult) -> None:
+        if res.ok:
+            state = "wlaczony" if (res.data or {}).get("enabled") else "wylaczony"
+            self.on_notify(f"Tryb wygodny zostal {state}.")
+            self.refresh_async()
+            self.on_state_changed()
+        elif res.cancelled:
+            self.btn_convenient.set_sensitive(True)
+            self.on_notify("Anulowano uwierzytelnienie Polkit.")
+        else:
+            self.btn_convenient.set_sensitive(True)
+            self.on_notify(f"Blad trybu wygodnego ({res.error_code}): {res.message}")
