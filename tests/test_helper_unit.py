@@ -396,8 +396,10 @@ class TestHelperUnit(HelperTestBase):
         self.assertIn("destroy table inet wg_gui", s_off)
         self.assertIn('comment "wg-gui:v1:profile=proton-pl:mode=off:ks=1:lan_block=1:ipv6_block=1"', s_off)
         self.assertIn('oifname "proton-pl" tcp flags syn / syn,rst tcp option maxseg size set rt mtu', s_off)
-        self.assertIn("ip daddr $LAN_NETS reject with icmp type admin-prohibited", s_off)
+        self.assertIn('oifname != "proton-pl" ip daddr $LAN_NETS reject with icmp type admin-prohibited', s_off)
+        self.assertIn('iifname != "proton-pl" ip saddr $LAN_NETS drop', s_off)
         self.assertIn("meta nfproto ipv6 reject with icmpv6 type admin-prohibited", s_off)
+        self.assertIn("reject with icmpx type admin-prohibited", s_off)
 
         # Weryfikacja idempotencji rp_filter_<dev>.json
         rp_file = self.env.run_dir / "rp_filter_enp2s0.json"
@@ -640,7 +642,7 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(action.attrib.get("id"), "org.wggui.helper.exec")
         defaults = action.find("defaults")
         assert defaults is not None
-        self.assertEqual(defaults.findtext("allow_active"), "auth_admin_keep")
+        self.assertEqual(defaults.findtext("allow_active"), "auth_admin")
         annotate = action.find("annotate")
         assert annotate is not None
         self.assertEqual(annotate.attrib.get("key"), "org.freedesktop.policykit.exec.path")
@@ -649,7 +651,11 @@ class TestHelperUnit(HelperTestBase):
         self.assertTrue(any(d.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "pl" for d in descs))
 
     def test_default_cmd_runner_missing_binary_and_lock_does_not_mask_oserror(self) -> None:
-        sub_env = self.mod._build_subproc_env()
+        from unittest import mock
+
+        with mock.patch.dict("os.environ", {"PATH": "/tmp/attacker_bin:/usr/bin"}):
+            sub_env = self.mod._build_subproc_env()
+        self.assertNotIn("/tmp/attacker_bin", sub_env["PATH"].split(":"))
         self.assertIn("/usr/sbin", sub_env["PATH"].split(":"))
         self.assertIn("/sbin", sub_env["PATH"].split(":"))
 
@@ -810,7 +816,27 @@ class TestHelperUnit(HelperTestBase):
                             "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
                         }
                     },
-                    {"rule": {"expr": [{"match": {"left": {"meta": {"key": "mark"}}, "right": 256}}, {"oifname": "proton-pl"}]}},
+                    {
+                        "rule": {
+                            "chain": "route_out",
+                            "handle": 10,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "skgid"}}, "right": 987}},
+                                {"mangle": {"key": {"meta": {"key": "mark"}}, "value": 256}},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "filter_out",
+                            "handle": 11,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"match": {"left": {"meta": {"key": "oifname"}}, "right": "proton-pl"}},
+                                {"accept": None},
+                            ],
+                        }
+                    },
                 ]
             }
         )
@@ -818,11 +844,54 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(rc_ok, 0)
         self.assertTrue(resp_ok["data"]["split_routing_ok"])
 
+        # Falszywy pozytyw: samo meta mark 0xca6c accept z handle 256 bez regul split -> split_routing_ok=False
+        saved_json = self.runner.nft_table_json
+        self.runner.nft_table_json = json.dumps(
+            {
+                "nftables": [
+                    {
+                        "table": {
+                            "family": "inet",
+                            "name": "wg_gui",
+                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "filter_out",
+                            "handle": 256,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 0xCA6C}},
+                                {"accept": None},
+                            ],
+                        }
+                    },
+                ]
+            }
+        )
+        rc_fake, resp_fake = self.helper.dispatch(["status"])
+        self.assertEqual(rc_fake, 0)
+        self.assertFalse(resp_fake["data"]["split_routing_ok"])
+        self.runner.nft_table_json = saved_json
+
         # Usuniecie blackhole z tabeli 51825 -> split_routing_ok=False
         self.runner.table_51825_routes = ["default dev proton-pl metric 100"]
         rc_bad, resp_bad = self.helper.dispatch(["status"])
         self.assertEqual(rc_bad, 0)
         self.assertFalse(resp_bad["data"]["split_routing_ok"])
+
+    def test_restore_all_rp_filters_keeps_state_on_sysctl_error_for_existing_iface(self) -> None:
+        self._add_sys_iface("enp2s0", is_wg=False)
+        self.env.run_dir.mkdir(parents=True, exist_ok=True)
+        rp_file = self.env.run_dir / "rp_filter_enp2s0.json"
+        rp_file.write_text(
+            json.dumps({"iface": "enp2s0", "original_value": 1, "saved_at": "2026-11-26T18:00:00Z"}),
+            encoding="utf-8",
+        )
+        self.runner.fail_on[("sysctl", "-w")] = 1
+        restored = self.helper._restore_all_rp_filters(warnings=None)
+        self.assertEqual(restored, [])
+        self.assertTrue(rp_file.is_file())
 
 
 if __name__ == "__main__":

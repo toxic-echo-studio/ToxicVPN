@@ -261,6 +261,129 @@ AllowedIPs = 0.0.0.0/0
                 self.assertNotEqual(rc, 0)
                 self.assertEqual(resp["error_code"], "PERMISSION_ERROR")
 
+    def test_11_disabled_dns_prefix_bypass_and_import_rejected(self) -> None:
+        # 1. Payload # WG-GUI-DISABLED-DNS: PostUp = ... odrzucany w save (import i update), adopt import i restore
+        evil_conf = (
+            "[Interface]\n"
+            "PrivateKey = K=\n"
+            "Address = 10.2.0.2/32\n"
+            "# WG-GUI-DISABLED-DNS: PostUp = touch /tmp/PWNED\n"
+            "[Peer]\n"
+            "PublicKey = P=\n"
+            "AllowedIPs = 0.0.0.0/0\n"
+        )
+        rc_imp, resp_imp = self.helper.dispatch(
+            ["save", "evilpref"],
+            json.dumps({"is_import": True, "conf_text": evil_conf}),
+        )
+        self.assertNotEqual(rc_imp, 0)
+        self.assertEqual(resp_imp["error_code"], "FORBIDDEN_DIRECTIVE")
+
+        # Update istniejacego profilu przez save z evil_conf
+        self._import_proton("cleanprof")
+        rc_upd, resp_upd = self.helper.dispatch(
+            ["save", "cleanprof"],
+            json.dumps({"is_import": False, "conf_text": evil_conf}),
+        )
+        self.assertNotEqual(rc_upd, 0)
+        self.assertEqual(resp_upd["error_code"], "FORBIDDEN_DIRECTIVE")
+
+        # adopt import z evil_conf
+        self.env.wg_dir.mkdir(parents=True, exist_ok=True)
+        (self.env.wg_dir / "eviladopt.conf").write_text(evil_conf, encoding="utf-8")
+        rc_ad, resp_ad = self.helper.dispatch(
+            ["adopt", "import", "eviladopt"],
+            json.dumps({"source_filename": "eviladopt.conf"}),
+        )
+        self.assertNotEqual(rc_ad, 0)
+        self.assertEqual(resp_ad["error_code"], "FORBIDDEN_DIRECTIVE")
+
+        # restore z zatrutym backupem
+        (self.env.wg_dir / "cleanprof.conf.VPNbak999").write_text(evil_conf, encoding="utf-8")
+        manifest = self.helper._load_manifest()
+        manifest["entries"].append(
+            {
+                "step_id": 999,
+                "timestamp": "2026-11-26T18:00:00Z",
+                "profile": "cleanprof",
+                "action": "save",
+                "backup_file": "cleanprof.conf.VPNbak999",
+                "profile_json_snapshot": None,
+                "note": "test",
+            }
+        )
+        self.env.manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+        rc_res, resp_res = self.helper.dispatch(["restore", "cleanprof", "step", "999"])
+        self.assertNotEqual(rc_res, 0)
+        self.assertEqual(resp_res["error_code"], "FORBIDDEN_DIRECTIVE")
+
+        # 2. Nawet poprawny # WG-GUI-DISABLED-DNS: DNS = 10.2.0.1 jest odrzucany przy is_import=True
+        prefixed_dns_conf = (
+            "[Interface]\n"
+            "PrivateKey = K=\n"
+            "Address = 10.2.0.2/32\n"
+            "# WG-GUI-DISABLED-DNS: DNS = 10.2.0.1\n"
+            "[Peer]\n"
+            "PublicKey = P=\n"
+            "AllowedIPs = 0.0.0.0/0\n"
+        )
+        rc_pref_imp, resp_pref_imp = self.helper.dispatch(
+            ["save", "prefimp"],
+            json.dumps({"is_import": True, "conf_text": prefixed_dns_conf}),
+        )
+        self.assertNotEqual(rc_pref_imp, 0)
+        self.assertEqual(resp_pref_imp["error_code"], "FORBIDDEN_DIRECTIVE")
+
+    def test_12_nul_control_chars_and_whitelist_rejected_and_dualstack_dns_kept(self) -> None:
+        bad_payloads = [
+            ("nul_in_key", "[Interface]\nPrivateKey = K=\nPostU\x00p = /bin/id\n[Peer]\nPublicKey = P=\n"),
+            ("bell_char", "[Interface]\nPrivateKey = K=\nAddress = 10.0.0.2/32\x07\n[Peer]\nPublicKey = P=\n"),
+            ("del_char", "[Interface]\nPrivateKey = K=\nAddress = 10.0.0.2/32\x7f\n[Peer]\nPublicKey = P=\n"),
+            ("unknown_key_iface", "[Interface]\nPrivateKey = K=\nEvilKey = 1\n[Peer]\nPublicKey = P=\n"),
+            ("unknown_key_peer", "[Interface]\nPrivateKey = K=\n[Peer]\nPublicKey = P=\nPreUp = /bin/true\n"),
+            ("unknown_section", "[Interface]\nPrivateKey = K=\n[Evil]\nFoo = bar\n[Peer]\nPublicKey = P=\n"),
+        ]
+        for label, bad_conf in bad_payloads:
+            with self.subTest(case=label):
+                rc, resp = self.helper.dispatch(
+                    ["save", "badtest"],
+                    json.dumps({"is_import": True, "conf_text": bad_conf}),
+                )
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(resp["error_code"], "FORBIDDEN_DIRECTIVE")
+
+        # Regresja: dual-stack DNS = 10.2.0.1, 2001:db8::1 musi przechodzic i wracac po cyklu only_in_tunnel -> off
+        rc_ok, _ = self._import_proton("dualprof")
+        self.assertEqual(rc_ok, 0)
+        rc_only, _ = self.helper.dispatch(["save", "dualprof"], json.dumps({"split_mode": "only_in_tunnel"}))
+        self.assertEqual(rc_only, 0)
+        rc_back, _ = self.helper.dispatch(
+            ["save", "dualprof"],
+            json.dumps({"split_mode": "off", "dns_mode": "tunnel"}),
+        )
+        self.assertEqual(rc_back, 0)
+        final_conf = (self.env.wg_dir / "dualprof.conf").read_text(encoding="utf-8")
+        self.assertIn("DNS = 10.2.0.1, 2001:db8::1", final_conf)
+
+    def test_13_restore_rejects_manifest_path_traversal(self) -> None:
+        self._import_proton("travprof")
+        manifest = self.helper._load_manifest()
+        manifest["entries"].append(
+            {
+                "step_id": 777,
+                "timestamp": "2026-11-26T18:00:00Z",
+                "profile": "travprof",
+                "action": "save",
+                "backup_file": "../../etc/passwd",
+                "profile_json_snapshot": None,
+                "note": "evil",
+            }
+        )
+        self.env.manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+        rc, resp = self.helper.dispatch(["restore", "travprof", "step", "777"])
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(resp["error_code"], "INVALID_ARGS")
+
 
 if __name__ == "__main__":
     unittest.main()

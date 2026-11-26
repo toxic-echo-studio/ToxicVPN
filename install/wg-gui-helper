@@ -68,6 +68,22 @@ FORBIDDEN_CONF_DIRECTIVES = (
     "fwmark",
 )
 
+ALLOWED_INTERFACE_DIRECTIVES = (
+    "privatekey",
+    "listenport",
+    "address",
+    "dns",
+    "mtu",
+)
+
+ALLOWED_PEER_DIRECTIVES = (
+    "publickey",
+    "presharedkey",
+    "allowedips",
+    "endpoint",
+    "persistentkeepalive",
+)
+
 MANAGED_BLOCK_BEGIN = "# --- BEGIN WG-GUI MANAGED ---"
 MANAGED_BLOCK_END = "# --- END WG-GUI MANAGED ---"
 DISABLED_DNS_PREFIX = "# WG-GUI-DISABLED-DNS: "
@@ -114,22 +130,9 @@ class CmdResult:
 
 
 def _build_subproc_env() -> dict[str, str]:
-    """Gwarantuje pelny PATH z katalogami sbin dla podprocesow root."""
+    """Gwarantuje staly, bezpieczny PATH dla podprocesow root."""
     env = os.environ.copy()
-    raw = env.get("PATH", "")
-    seen: list[str] = []
-    for entry in [
-        *raw.split(os.pathsep),
-        "/usr/local/sbin",
-        "/usr/sbin",
-        "/sbin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-    ]:
-        if entry and entry not in seen:
-            seen.append(entry)
-    env["PATH"] = os.pathsep.join(seen)
+    env["PATH"] = "/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin"
     return env
 
 
@@ -196,6 +199,10 @@ class HelperEnv:
     @property
     def split_routing_state_file(self) -> Path:
         return self.run_dir / "split_routing_state.json"
+
+    @property
+    def status_file(self) -> Path:
+        return self.run_dir / "status.json"
 
 
 # ==============================================================================
@@ -379,6 +386,24 @@ class ParsedConf:
     extracted_tunnel_dns: Optional[str]
 
 
+def _has_disallowed_control_chars(text: str) -> bool:
+    for ch in text:
+        code = ord(ch)
+        if (code < 0x20 and ch not in ("\t", "\n", "\r")) or code == 0x7F:
+            return True
+    return False
+
+
+def _parse_dns_ip_list(value: str) -> list[str]:
+    parts = [p.strip() for p in value.split(",")]
+    if not parts or any(not p for p in parts):
+        raise ValueError("Pusta lub niepoprawna lista adresow DNS.")
+    validated: list[str] = []
+    for part in parts:
+        validated.append(str(ipaddress.ip_address(part)))
+    return validated
+
+
 def _extract_first_ipv4(value: str) -> Optional[str]:
     for part in value.split(","):
         candidate = part.strip()
@@ -391,8 +416,14 @@ def _extract_first_ipv4(value: str) -> Optional[str]:
     return None
 
 
-def parse_and_validate_conf(raw_text: str) -> ParsedConf:
+def parse_and_validate_conf(raw_text: str, *, allow_disabled_dns: bool = True) -> ParsedConf:
     """Bezstratnie parsuje .conf, wycina blok zarzadzany i wykrywa zakazane dyrektywy."""
+    if _has_disallowed_control_chars(raw_text):
+        raise HelperError(
+            "FORBIDDEN_DIRECTIVE",
+            "Wykryto niedozwolone znaki sterujace w pliku .conf.",
+        )
+
     raw_lines = raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     # Usun pojedyncza pusta linie na koncu po split, zeby nie kumulowac pustych linii
     if raw_lines and raw_lines[-1] == "":
@@ -442,17 +473,47 @@ def parse_and_validate_conf(raw_text: str) -> ParsedConf:
         if not stripped:
             continue
         if stripped.startswith(DISABLED_DNS_PREFIX):
-            if current_section == "interface" and extracted_dns is None:
-                rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
-                if "=" in rest:
-                    k, v = rest.split("=", 1)
-                    if k.strip().lower() == "dns":
-                        extracted_dns = _extract_first_ipv4(v)
+            if not allow_disabled_dns:
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    "Prefiks WG-GUI-DISABLED-DNS jest niedozwolony przy imporcie.",
+                )
+            if current_section != "interface":
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    "Prefiks WG-GUI-DISABLED-DNS moze wystepowac tylko w sekcji [Interface].",
+                )
+            rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
+            if "=" not in rest:
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    "Niepoprawny format linii WG-GUI-DISABLED-DNS.",
+                )
+            k, v = rest.split("=", 1)
+            if k.strip().lower() != "dns":
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    f"Niedozwolona dyrektywa w WG-GUI-DISABLED-DNS: {k.strip()}",
+                )
+            try:
+                _parse_dns_ip_list(v)
+            except ValueError as exc:
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    "Niepoprawna lista adresow IP w linii WG-GUI-DISABLED-DNS.",
+                ) from exc
+            if extracted_dns is None:
+                extracted_dns = _extract_first_ipv4(v)
             continue
         if stripped.startswith("#") or stripped.startswith(";"):
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
             sec = stripped[1:-1].strip().lower()
+            if sec not in ("interface", "peer"):
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    f"Nieznana sekcja w pliku .conf: [{stripped[1:-1].strip()}]",
+                )
             current_section = sec
             if sec == "interface":
                 interface_count += 1
@@ -460,7 +521,10 @@ def parse_and_validate_conf(raw_text: str) -> ParsedConf:
                 peer_count += 1
             continue
         if "=" not in stripped:
-            continue
+            raise HelperError(
+                "FORBIDDEN_DIRECTIVE",
+                f"Niepoprawna linia w pliku .conf: {stripped!r}",
+            )
 
         key_raw, val_raw = stripped.split("=", 1)
         key_low = key_raw.strip().lower()
@@ -470,6 +534,23 @@ def parse_and_validate_conf(raw_text: str) -> ParsedConf:
             raise HelperError(
                 "FORBIDDEN_DIRECTIVE",
                 f"Zabroniona dyrektywa w pliku .conf: {key_raw.strip()}",
+            )
+        if current_section == "interface":
+            if key_low not in ALLOWED_INTERFACE_DIRECTIVES:
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    f"Nieznana dyrektywa w sekcji [Interface]: {key_raw.strip()}",
+                )
+        elif current_section == "peer":
+            if key_low not in ALLOWED_PEER_DIRECTIVES:
+                raise HelperError(
+                    "FORBIDDEN_DIRECTIVE",
+                    f"Nieznana dyrektywa w sekcji [Peer]: {key_raw.strip()}",
+                )
+        else:
+            raise HelperError(
+                "FORBIDDEN_DIRECTIVE",
+                f"Dyrektywa poza sekcja w pliku .conf: {key_raw.strip()}",
             )
 
         if current_section == "interface" and key_low == "dns" and extracted_dns is None:
@@ -545,10 +626,21 @@ def render_managed_conf(
 
         if current_section == "interface":
             if stripped.startswith(DISABLED_DNS_PREFIX):
+                rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
+                if "=" not in rest:
+                    raise HelperError("FORBIDDEN_DIRECTIVE", "Niepoprawna linia WG-GUI-DISABLED-DNS.")
+                k, v = rest.split("=", 1)
+                if k.strip().lower() != "dns":
+                    raise HelperError("FORBIDDEN_DIRECTIVE", f"Niedozwolona dyrektywa w WG-GUI-DISABLED-DNS: {k.strip()}")
+                try:
+                    ips = _parse_dns_ip_list(v)
+                except ValueError as exc:
+                    raise HelperError("FORBIDDEN_DIRECTIVE", "Niepoprawna lista adresow IP w WG-GUI-DISABLED-DNS.") from exc
+                rebuilt_dns = f"DNS = {', '.join(ips)}"
                 if not disable_orig_dns:
-                    out_lines.append(stripped[len(DISABLED_DNS_PREFIX):])
+                    out_lines.append(rebuilt_dns)
                 else:
-                    out_lines.append(line)
+                    out_lines.append(f"{DISABLED_DNS_PREFIX}{rebuilt_dns}")
                 continue
             if not stripped.startswith("#") and not stripped.startswith(";") and "=" in stripped:
                 key_raw = stripped.split("=", 1)[0].strip().lower()
@@ -726,8 +818,8 @@ def build_nft_script(
 
         filter_out_rules.append("udp sport 68 udp dport 67 accept")
         if block_lan:
-            filter_out_rules.append("ip daddr $LAN_NETS reject with icmp type admin-prohibited")
-            filter_in_rules.append("ip saddr $LAN_NETS drop")
+            filter_out_rules.append(f'oifname != "{iface}" ip daddr $LAN_NETS reject with icmp type admin-prohibited')
+            filter_in_rules.append(f'iifname != "{iface}" ip saddr $LAN_NETS drop')
         else:
             filter_out_rules.append("ip daddr $LAN_NETS accept")
 
@@ -740,7 +832,7 @@ def build_nft_script(
 
         filter_out_rules.append(f'oifname "{iface}" accept')
         if kill_switch:
-            filter_out_rules.append("reject with icmp type admin-prohibited")
+            filter_out_rules.append("reject with icmpx type admin-prohibited")
 
     elif split_mode == "only_in_tunnel":
         # Wariant B: tylko wybrane aplikacje (wg-split) w tunelu
@@ -769,13 +861,13 @@ def build_nft_script(
 
         if block_lan:
             filter_out_rules.append(
-                f"meta mark 0x{FWMARK_SPLIT:x} ip daddr $LAN_NETS reject with icmp type admin-prohibited"
+                f'meta mark 0x{FWMARK_SPLIT:x} oifname != "{iface}" ip daddr $LAN_NETS reject with icmp type admin-prohibited'
             )
-            filter_in_rules.append("ip saddr $LAN_NETS drop")
+            filter_in_rules.append(f'iifname != "{iface}" ip saddr $LAN_NETS drop')
 
         filter_out_rules.append(f'meta mark 0x{FWMARK_SPLIT:x} oifname "{iface}" accept')
         if kill_switch:
-            filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} reject with icmp type admin-prohibited")
+            filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} reject with icmpx type admin-prohibited")
 
     else:
         raise HelperError("INVALID_ARGS", f"Nieznany tryb split_mode: {split_mode!r}")
@@ -816,9 +908,37 @@ class WgGuiHelper:
         if self.env.euid_provider() != 0:
             raise HelperError("PERMISSION_ERROR", "Ta podkomenda wymaga uprawnien roota (euid == 0).")
 
+    def _ensure_run_dir(self) -> Optional[int]:
+        gid: Optional[int] = None
+        if self.env.check_root_owner:
+            with contextlib.suppress(KeyError):
+                gid = int(self.env.group_lookup("wg-split").gr_gid)
+        if gid is not None:
+            ensure_dir(self.env.run_dir, 0o750, gid=gid, do_chown=True)
+        else:
+            ensure_dir(self.env.run_dir, 0o700)
+        return gid
+
+    def _write_runtime_status(self, profile: str, mode: str, nft_present: bool) -> None:
+        gid = self._ensure_run_dir()
+        payload = {
+            "schema_version": 1,
+            "active_profile": profile,
+            "mode": mode,
+            "nft_table_present": nft_present,
+            "updated_at": self.env.now_fn(),
+        }
+        atomic_write_file(
+            self.env.status_file,
+            json.dumps(payload, indent=2) + "\n",
+            0o640,
+            gid=gid,
+            do_chown=self.env.check_root_owner and gid is not None,
+        )
+
     @contextlib.contextmanager
     def _acquire_lock(self, lock_name: str) -> Iterator[None]:
-        ensure_dir(self.env.run_dir, 0o700)
+        self._ensure_run_dir()
         lock_path = self.env.run_dir / lock_name
         try:
             fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
@@ -1182,7 +1302,7 @@ class WgGuiHelper:
 
     def _set_rp_filter_loose(self, dev: str) -> None:
         iface = validate_iface_name(dev)
-        ensure_dir(self.env.run_dir, 0o700)
+        self._ensure_run_dir()
         state_file = self.env.run_dir / f"rp_filter_{iface}.json"
         if not state_file.exists():
             cur_res = self._run_cmd(["sysctl", "-n", f"net.ipv4.conf.{iface}.rp_filter"])
@@ -1208,22 +1328,29 @@ class WgGuiHelper:
         if not self.env.run_dir.is_dir():
             return restored
         for entry in sorted(self.env.run_dir.glob("rp_filter_*.json")):
+            remove_state = False
             try:
                 raw = safe_read_root_file(entry, self.env)
                 data = json.loads(raw)
                 iface = validate_iface_name(data["iface"])
                 orig_val = int(data["original_value"])
                 res = self._run_cmd(["sysctl", "-w", f"net.ipv4.conf.{iface}.rp_filter={orig_val}"])
-                if res.returncode != 0 and warnings is not None:
-                    warnings.append(f"rp_filter restore failed for {iface}: {res.stderr.strip()}")
+                if res.returncode != 0:
+                    if warnings is not None:
+                        warnings.append(f"rp_filter restore failed for {iface}: {res.stderr.strip()}")
+                    if not (self.env.sys_class_net / iface).exists():
+                        remove_state = True
                 else:
                     restored.append(iface)
+                    remove_state = True
             except Exception as exc:
                 if warnings is not None:
                     warnings.append(f"rp_filter state error ({entry.name}): {exc}")
+                remove_state = True
             finally:
-                with contextlib.suppress(OSError):
-                    entry.unlink()
+                if remove_state:
+                    with contextlib.suppress(OSError):
+                        entry.unlink()
         return restored
 
     def _read_split_routing_state(self) -> Optional[dict[str, Any]]:
@@ -1237,7 +1364,7 @@ class WgGuiHelper:
         return data
 
     def _write_split_routing_state(self, state: dict[str, Any]) -> None:
-        ensure_dir(self.env.run_dir, 0o700)
+        self._ensure_run_dir()
         atomic_write_file(
             self.env.split_routing_state_file,
             json.dumps(state, indent=2) + "\n",
@@ -1360,6 +1487,19 @@ class WgGuiHelper:
         present, meta, _ = self._read_nft_status_full()
         return present, meta
 
+    @staticmethod
+    def _is_split_mark_value(val: Any) -> bool:
+        if isinstance(val, bool):
+            return False
+        if isinstance(val, int):
+            return val == FWMARK_SPLIT
+        if isinstance(val, str):
+            try:
+                return int(val.strip(), 0) == FWMARK_SPLIT
+            except ValueError:
+                return False
+        return False
+
     def _check_split_routing_health(
         self,
         profile: str,
@@ -1373,11 +1513,60 @@ class WgGuiHelper:
         if not isinstance(nft_json, dict):
             return False
 
-        raw_nft = json.dumps(nft_json)
-        has_mark = (f'"mark"' in raw_nft or '"0x100"' in raw_nft or "256" in raw_nft)
-        has_iface = f'"{profile}"' in raw_nft
-        has_rules = any(isinstance(item, dict) and "rule" in item for item in nft_json.get("nftables", []))
-        if not (has_rules and has_mark and has_iface):
+        items = nft_json.get("nftables")
+        if not isinstance(items, list):
+            return False
+
+        has_route_mark = False
+        has_filter_accept = False
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            rule = item.get("rule")
+            if not isinstance(rule, dict):
+                continue
+            chain = rule.get("chain")
+            expr = rule.get("expr")
+            if not isinstance(expr, list):
+                continue
+
+            if chain == "route_out":
+                has_skgid = any(
+                    isinstance(e, dict)
+                    and isinstance(e.get("match"), dict)
+                    and e["match"].get("left") == {"meta": {"key": "skgid"}}
+                    for e in expr
+                )
+                sets_mark = any(
+                    isinstance(e, dict)
+                    and isinstance(e.get("mangle"), dict)
+                    and e["mangle"].get("key") == {"meta": {"key": "mark"}}
+                    and self._is_split_mark_value(e["mangle"].get("value"))
+                    for e in expr
+                )
+                if has_skgid and sets_mark:
+                    has_route_mark = True
+
+            elif chain == "filter_out":
+                matches_mark = any(
+                    isinstance(e, dict)
+                    and isinstance(e.get("match"), dict)
+                    and e["match"].get("left") == {"meta": {"key": "mark"}}
+                    and self._is_split_mark_value(e["match"].get("right"))
+                    for e in expr
+                )
+                matches_oif = any(
+                    isinstance(e, dict)
+                    and isinstance(e.get("match"), dict)
+                    and e["match"].get("left") == {"meta": {"key": "oifname"}}
+                    and e["match"].get("right") == profile
+                    for e in expr
+                )
+                has_accept = any(isinstance(e, dict) and "accept" in e for e in expr)
+                if matches_mark and matches_oif and has_accept:
+                    has_filter_accept = True
+
+        if not (has_route_mark and has_filter_accept):
             return False
 
         rt_res = self._run_cmd(["ip", "-4", "route", "show", "table", str(SPLIT_ROUTE_TABLE)])
@@ -1540,7 +1729,7 @@ class WgGuiHelper:
                 if self._load_profile_json(old_prof).get("kill_switch", False):
                     need_switching_ks = True
 
-        ensure_dir(self.env.run_dir, 0o700)
+        self._ensure_run_dir()
         switching_loaded = False
         try:
             if need_switching_ks:
@@ -1696,7 +1885,11 @@ class WgGuiHelper:
             self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
             self._cleanup_split_routing(force_legacy=True)
             self._restore_all_rp_filters()
+            with contextlib.suppress(OSError):
+                self.env.status_file.unlink()
             raise
+
+        self._write_runtime_status(profile, split_mode, True)
 
         result: dict[str, Any] = {
             "profile": profile,
@@ -1738,6 +1931,8 @@ class WgGuiHelper:
                     warnings.append(f"nft destroy table failed: {res.stderr.strip()}")
             except Exception as exc:
                 warnings.append(f"nft destroy exception: {exc}")
+            with contextlib.suppress(OSError):
+                self.env.status_file.unlink()
 
         try:
             self._cleanup_split_routing(warnings=warnings)
@@ -1793,7 +1988,7 @@ class WgGuiHelper:
             existing_meta = self._load_profile_json(profile)
             orig_filename = None
 
-        parsed = parse_and_validate_conf(raw_conf)
+        parsed = parse_and_validate_conf(raw_conf, allow_disabled_dns=not is_import)
         raw_settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else payload
         profile_meta = self._normalize_settings(
             profile=profile,
@@ -1820,9 +2015,6 @@ class WgGuiHelper:
             backup_path = self.env.wg_dir / backup_name
             atomic_write_file(backup_path, prev_conf_raw, 0o600)
 
-        atomic_write_file(conf_path, rendered_conf, 0o600)
-        self._save_profile_json(profile, profile_meta, gid)
-
         def _rollback_save_files() -> None:
             if prev_conf_raw is not None:
                 atomic_write_file(conf_path, prev_conf_raw, 0o600)
@@ -1837,6 +2029,13 @@ class WgGuiHelper:
             if backup_path is not None:
                 with contextlib.suppress(OSError):
                     backup_path.unlink()
+
+        try:
+            atomic_write_file(conf_path, rendered_conf, 0o600)
+            self._save_profile_json(profile, profile_meta, gid)
+        except Exception:
+            _rollback_save_files()
+            raise
 
         reapplied = False
         reapply_if_active = bool(payload.get("reapply_if_active", False))
@@ -1923,7 +2122,7 @@ class WgGuiHelper:
                         continue
                     try:
                         raw = safe_read_root_file(entry, self.env)
-                        parsed = parse_and_validate_conf(raw)
+                        parsed = parse_and_validate_conf(raw, allow_disabled_dns=False)
                         has_forbidden = False
                         p_kind = parsed.profile_kind
                     except HelperError as exc:
@@ -1967,7 +2166,7 @@ class WgGuiHelper:
                 raise HelperError("INVALID_ARGS", f"Plik docelowy {target_conf.name} juz istnieje.")
 
             raw_conf = safe_read_root_file(source_path, self.env)
-            parsed = parse_and_validate_conf(raw_conf)
+            parsed = parse_and_validate_conf(raw_conf, allow_disabled_dns=False)
 
             raw_settings = payload.get("settings") or {}
             if not isinstance(raw_settings, dict):
@@ -2128,13 +2327,23 @@ class WgGuiHelper:
             target_snapshot = matches[0].get("profile_json_snapshot")
 
         assert target_backup is not None
+        if not re.match(rf"^{re.escape(profile)}\.conf\.VPNbak\d+$", str(target_backup)):
+            raise HelperError("INVALID_ARGS", f"Niepoprawna nazwa pliku kopii w manifescie: {target_backup!r}")
         bak_path = self.env.wg_dir / target_backup
         raw_bak = safe_read_root_file(bak_path, self.env)
         parsed = parse_and_validate_conf(raw_bak)
 
         if target_snapshot is not None:
-            restored_meta = dict(target_snapshot)
-            restored_meta["updated_at"] = self.env.now_fn()
+            if not isinstance(target_snapshot, dict):
+                raise HelperError("INVALID_ARGS", "Niepoprawny snapshot ustawien w manifescie.")
+            restored_meta = self._normalize_settings(
+                profile=profile,
+                profile_kind=parsed.profile_kind,
+                extracted_dns=parsed.extracted_tunnel_dns,
+                raw_settings=target_snapshot,
+                original_filename=target_snapshot.get("original_filename", current_meta.get("original_filename")),
+                existing=None,
+            )
         else:
             restored_meta = self._normalize_settings(
                 profile=profile,
@@ -2303,6 +2512,8 @@ class WgGuiHelper:
 
         with contextlib.suppress(OSError):
             self.env.switching_file.unlink()
+        with contextlib.suppress(OSError):
+            self.env.status_file.unlink()
 
         self._cleanup_split_routing(force_legacy=True)
         restored_rp = self._restore_all_rp_filters()

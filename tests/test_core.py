@@ -134,6 +134,30 @@ class TestCoreConfParserAndCrossConsistency(unittest.TestCase):
                 False,
                 None,
             ),
+            (
+                "disabled_dns_postup",
+                "[Interface]\nPrivateKey = K=\n# WG-GUI-DISABLED-DNS: PostUp = touch /tmp/PWNED\n[Peer]\nPublicKey = P=\n",
+                False,
+                None,
+            ),
+            (
+                "nul_byte_directive",
+                "[Interface]\nPrivateKey = K=\nPostU\x00p = /bin/id\n[Peer]\nPublicKey = P=\n",
+                False,
+                None,
+            ),
+            (
+                "unknown_key",
+                "[Interface]\nPrivateKey = K=\nEvilKey = 123\n[Peer]\nPublicKey = P=\n",
+                False,
+                None,
+            ),
+            (
+                "dual_stack_disabled_dns",
+                "[Interface]\nPrivateKey = K=\nAddress = 10.2.0.2/32\n# WG-GUI-DISABLED-DNS: DNS = 10.2.0.1, 2001:db8::1\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0\n",
+                True,
+                "full_tunnel",
+            ),
         ]
 
         for label, text, expected_valid, expected_kind in cases:
@@ -381,7 +405,7 @@ class TestCoreDesktopGen(unittest.TestCase):
                 applications_dir=apps_dir,
             )
             text1 = p1.read_text(encoding="utf-8")
-            self.assertIn("--require-vpn -- firefox", text1)
+            self.assertIn("--expect-mode only_in_tunnel -- firefox", text1)
             self.assertIn('"https://example.com/a b"', text1)
             self.assertIn("-P vpn-only --no-remote", text1)
 
@@ -394,8 +418,21 @@ class TestCoreDesktopGen(unittest.TestCase):
                 applications_dir=apps_dir,
             )
             text2 = p2.read_text(encoding="utf-8")
-            self.assertIn("--allow-without-vpn -- chromium", text2)
+            self.assertIn("--expect-mode exclude -- chromium", text2)
             self.assertIn("--user-data-dir=", text2)
+
+            # Sanityzacja nowych linii w Name/Comment/Icon
+            _, sanitized = desktop_gen.build_desktop_entry(
+                "App\nExec=evil",
+                ["chromium"],
+                split_mode="exclude",
+                split_run_path="/opt/wg-gui/bin/wg-split-run",
+                icon="icon\nX-Injected=1",
+                comment="line1\r\nline2",
+            )
+            self.assertNotIn("\nExec=evil", sanitized)
+            self.assertNotIn("\nX-Injected=1", sanitized)
+            self.assertIn("Comment=line1  line2", sanitized)
 
             listed = desktop_gen.list_split_desktop_entries(apps_dir)
             self.assertEqual(len(listed), 2)

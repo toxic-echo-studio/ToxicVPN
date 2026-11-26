@@ -7,6 +7,8 @@ import ipaddress
 from typing import Optional
 
 from core.constants import (
+    ALLOWED_INTERFACE_DIRECTIVES,
+    ALLOWED_PEER_DIRECTIVES,
     DISABLED_DNS_PREFIX,
     FORBIDDEN_CONF_DIRECTIVES,
     HELPER_PATH,
@@ -36,6 +38,24 @@ class ConfParseResult:
         return not self.errors
 
 
+def _has_disallowed_control_chars(text: str) -> bool:
+    for ch in text:
+        code = ord(ch)
+        if (code < 0x20 and ch not in ("\t", "\n", "\r")) or code == 0x7F:
+            return True
+    return False
+
+
+def _parse_dns_ip_list(value: str) -> list[str]:
+    parts = [p.strip() for p in value.split(",")]
+    if not parts or any(not p for p in parts):
+        raise ValueError("Pusta lub niepoprawna lista adresow DNS.")
+    validated: list[str] = []
+    for part in parts:
+        validated.append(str(ipaddress.ip_address(part)))
+    return validated
+
+
 def _extract_first_ipv4(value: str) -> Optional[str]:
     for part in value.split(","):
         candidate = part.strip()
@@ -50,6 +70,20 @@ def _extract_first_ipv4(value: str) -> Optional[str]:
 
 def parse_conf(conf_text: str) -> ConfParseResult:
     """Bezstratnie parsuje .conf, rozdziela blok zarzadzany i wykrywa bledy."""
+    if _has_disallowed_control_chars(conf_text):
+        return ConfParseResult(
+            user_text="",
+            managed_block_text="",
+            profile_kind="custom",
+            tunnel_dns=None,
+            mtu=None,
+            persistent_keepalive=None,
+            has_ipv6_allowed_ips=False,
+            has_ipv6_address=False,
+            peer_count=0,
+            errors=["FORBIDDEN_DIRECTIVE: Wykryto niedozwolone znaki sterujace w pliku .conf."],
+        )
+
     raw_lines = conf_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if raw_lines and raw_lines[-1] == "":
         raw_lines = raw_lines[:-1]
@@ -101,17 +135,33 @@ def parse_conf(conf_text: str) -> ConfParseResult:
         if not stripped:
             continue
         if stripped.startswith(DISABLED_DNS_PREFIX):
-            if current_section == "interface" and tunnel_dns is None:
-                rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
-                if "=" in rest:
-                    k, v = rest.split("=", 1)
-                    if k.strip().lower() == "dns":
-                        tunnel_dns = _extract_first_ipv4(v)
+            if current_section != "interface":
+                errors.append("FORBIDDEN_DIRECTIVE: Prefiks WG-GUI-DISABLED-DNS poza sekcja [Interface].")
+                continue
+            rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
+            if "=" not in rest:
+                errors.append("FORBIDDEN_DIRECTIVE: Niepoprawna linia WG-GUI-DISABLED-DNS.")
+                continue
+            k, v = rest.split("=", 1)
+            if k.strip().lower() != "dns":
+                errors.append(f"FORBIDDEN_DIRECTIVE: Niedozwolona dyrektywa w WG-GUI-DISABLED-DNS: {k.strip()!r}.")
+                continue
+            try:
+                _parse_dns_ip_list(v)
+            except ValueError:
+                errors.append("FORBIDDEN_DIRECTIVE: Niepoprawna lista adresow IP w WG-GUI-DISABLED-DNS.")
+                continue
+            if tunnel_dns is None:
+                tunnel_dns = _extract_first_ipv4(v)
             continue
         if stripped.startswith("#") or stripped.startswith(";"):
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
             sec = stripped[1:-1].strip().lower()
+            if sec not in ("interface", "peer"):
+                errors.append(f"FORBIDDEN_DIRECTIVE: Nieznana sekcja [{stripped[1:-1].strip()}].")
+                current_section = None
+                continue
             current_section = sec
             if sec == "interface":
                 interface_count += 1
@@ -119,6 +169,7 @@ def parse_conf(conf_text: str) -> ConfParseResult:
                 peer_count += 1
             continue
         if "=" not in stripped:
+            errors.append(f"FORBIDDEN_DIRECTIVE: Niepoprawna linia w pliku .conf: {stripped!r}.")
             continue
 
         key_raw, val_raw = stripped.split("=", 1)
@@ -127,6 +178,18 @@ def parse_conf(conf_text: str) -> ConfParseResult:
 
         if key_low in FORBIDDEN_CONF_DIRECTIVES:
             errors.append(f"FORBIDDEN_DIRECTIVE: Zabroniona dyrektywa {key_raw.strip()!r}.")
+            continue
+
+        if current_section == "interface":
+            if key_low not in ALLOWED_INTERFACE_DIRECTIVES:
+                errors.append(f"FORBIDDEN_DIRECTIVE: Nieznana dyrektywa w [Interface]: {key_raw.strip()!r}.")
+                continue
+        elif current_section == "peer":
+            if key_low not in ALLOWED_PEER_DIRECTIVES:
+                errors.append(f"FORBIDDEN_DIRECTIVE: Nieznana dyrektywa w [Peer]: {key_raw.strip()!r}.")
+                continue
+        else:
+            errors.append(f"FORBIDDEN_DIRECTIVE: Dyrektywa {key_raw.strip()!r} poza sekcja.")
             continue
 
         if current_section == "interface":

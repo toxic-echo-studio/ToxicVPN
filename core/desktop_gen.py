@@ -17,6 +17,11 @@ DESKTOP_PREFIX = "wg-split-"
 _NEEDS_QUOTE_RE = re.compile(r'[\s"`$\\><~|&;()*?#\'!]')
 
 
+def _sanitize_desktop_value(value: str) -> str:
+    """Usuwa znaki nowej linii z wartosci pol .desktop, aby zapobiec wstrzykiwaniu kluczy."""
+    return value.replace("\r", " ").replace("\n", " ").strip()
+
+
 def make_slug(app_name: str) -> str:
     """Tworzy bezpieczny slug nazwy aplikacji dla pliku .desktop."""
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", app_name.strip().lower()).strip("-_")
@@ -76,29 +81,31 @@ def build_desktop_entry(
         raise ValueError(f"Skrot split wymaga split_mode='only_in_tunnel' lub 'exclude' (otrzymano {split_mode!r}).")
 
     slug = make_slug(app_name)
-    gating_flag = "--require-vpn" if split_mode == "only_in_tunnel" else "--allow-without-vpn"
     final_cmd = _apply_browser_profile_args(cmd_args, browser_profile, slug)
 
     exec_parts = [
         escape_desktop_exec_arg(split_run_path),
-        gating_flag,
+        "--expect-mode",
+        split_mode,
         "--",
         *(escape_desktop_exec_arg(a) for a in final_cmd),
     ]
     exec_line = " ".join(exec_parts)
 
     mode_label = "VPN only" if split_mode == "only_in_tunnel" else "VPN bypass"
-    desc = comment or t("desktop.split_comment", app_name=app_name, mode_label=mode_label)
+    safe_name = _sanitize_desktop_value(app_name)
+    safe_desc = _sanitize_desktop_value(comment or t("desktop.split_comment", app_name=safe_name, mode_label=mode_label))
+    safe_icon = _sanitize_desktop_value(icon)
 
     content = "\n".join(
         [
             "[Desktop Entry]",
             "Type=Application",
             "Version=1.0",
-            f"Name={app_name} ({mode_label})",
-            f"Comment={desc}",
+            f"Name={safe_name} ({mode_label})",
+            f"Comment={safe_desc}",
             f"Exec={exec_line}",
-            f"Icon={icon}",
+            f"Icon={safe_icon}",
             "Terminal=false",
             "Categories=Network;",
             f"X-WG-GUI-Split-Mode={split_mode}",

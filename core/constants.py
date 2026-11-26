@@ -43,6 +43,22 @@ FORBIDDEN_CONF_DIRECTIVES = (
     "fwmark",
 )
 
+ALLOWED_INTERFACE_DIRECTIVES = (
+    "privatekey",
+    "listenport",
+    "address",
+    "dns",
+    "mtu",
+)
+
+ALLOWED_PEER_DIRECTIVES = (
+    "publickey",
+    "presharedkey",
+    "allowedips",
+    "endpoint",
+    "persistentkeepalive",
+)
+
 MANAGED_BLOCK_BEGIN = "# --- BEGIN WG-GUI MANAGED ---"
 MANAGED_BLOCK_END = "# --- END WG-GUI MANAGED ---"
 DISABLED_DNS_PREFIX = "# WG-GUI-DISABLED-DNS: "

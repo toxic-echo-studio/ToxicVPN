@@ -37,13 +37,19 @@ class TestSplitRun(unittest.TestCase):
         self.mod = load_split_run_module()
         from core import i18n
 
+        from unittest import mock
+
         self._prev_lang = i18n.get_language()
         i18n.set_language("pl")
+        self._init_i18n_patch = mock.patch.object(self.mod, "init_i18n", lambda *a, **k: "pl")
+        self._init_i18n_patch.start()
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.profiles_dir = self.root / "var/lib/wg-gui/profiles"
+        self.status_file = self.root / "run/wg-gui/status.json"
         self.sys_net = self.root / "sys/class/net"
         self.profiles_dir.mkdir(parents=True)
+        self.status_file.parent.mkdir(parents=True)
         self.sys_net.mkdir(parents=True)
         self.stderr = io.StringIO()
         self.exec_calls: list[tuple[str, list[str]]] = []
@@ -52,12 +58,19 @@ class TestSplitRun(unittest.TestCase):
         self.status_active_ifaces: list[str] = ["proton-pl"]
         self.status_nft_meta: dict[str, Any] = {"profile": "proton-pl", "mode": "only_in_tunnel"}
         self.status_split_routing_ok: bool = True
+        self.nonroot_routes_51825: str = "default dev proton-pl metric 100\nblackhole default metric 1000\n"
+        self.nonroot_ip4_rules: str = (
+            "85:\tfrom all to 10.2.0.1 fwmark 0x100 lookup 51825\n"
+            "90:\tfrom all lookup main suppress_prefixlength 0\n"
+            "100:\tfrom all fwmark 0x100 lookup 51825\n"
+        )
         self.active_gids = [1000, 987]
         self.group_exists = True
         self.group_members = ["mighn"]
 
         self.env = self.mod.SplitRunEnv(
             profiles_dir=self.profiles_dir,
+            status_file=self.status_file,
             sys_class_net=self.sys_net,
             cmd_runner=self._fake_cmd,
             execvp_fn=self._fake_execvp,
@@ -71,6 +84,7 @@ class TestSplitRun(unittest.TestCase):
     def tearDown(self) -> None:
         from core import i18n
 
+        self._init_i18n_patch.stop()
         i18n.set_language(self._prev_lang)
         self.tmp.cleanup()
 
@@ -81,6 +95,10 @@ class TestSplitRun(unittest.TestCase):
 
     def _fake_cmd(self, argv: list[str]) -> Any:
         self.cmd_calls.append(list(argv))
+        if argv == ["ip", "-4", "route", "show", "table", "51825"]:
+            return self.mod.SimpleCmdResult(0, self.nonroot_routes_51825, "")
+        if argv == ["ip", "-4", "rule", "show"]:
+            return self.mod.SimpleCmdResult(0, self.nonroot_ip4_rules, "")
         if argv[:2] == ["sudo", "-n"] and self.convenient_nft_present is not None:
             return self.mod.SimpleCmdResult(
                 0,
@@ -229,6 +247,73 @@ class TestSplitRun(unittest.TestCase):
         self.status_split_routing_ok = False
         rc_route = self.mod.run_split_cli(["--require-vpn", "--", "firefox"], self.env)
         self.assertEqual(rc_route, 77)
+
+    def test_expect_mode_and_nonroot_status_json_fallback(self) -> None:
+        # 1. Bez sudoers (convenient_nft_present=None), ale z /run/wg-gui/status.json + ip route/rule bez roota
+        self._enable_wg_iface("proton-pl")
+        self.convenient_nft_present = None
+        self.status_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "active_profile": "proton-pl",
+                    "mode": "only_in_tunnel",
+                    "nft_table_present": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        rc_only_ok = self.mod.run_split_cli(["--expect-mode", "only_in_tunnel", "--", "firefox"], self.env)
+        self.assertEqual(rc_only_ok, 0)
+        self.assertEqual(len(self.exec_calls), 1)
+
+        # --expect-mode exclude przy aktywnym only_in_tunnel -> kod 77
+        self.exec_calls.clear()
+        rc_ex_mismatch = self.mod.run_split_cli(["--expect-mode", "exclude", "--", "chromium"], self.env)
+        self.assertEqual(rc_ex_mismatch, 77)
+        self.assertEqual(self.exec_calls, [])
+
+        # --expect-mode exclude przy aktywnym exclude (przez status.json) -> przepuszcza
+        self.status_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "active_profile": "proton-pl",
+                    "mode": "exclude",
+                    "nft_table_present": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        rc_ex_ok = self.mod.run_split_cli(["--expect-mode", "exclude", "--", "chromium"], self.env)
+        self.assertEqual(rc_ex_ok, 0)
+        self.assertEqual(len(self.exec_calls), 1)
+
+        # --expect-mode exclude przy aktywnym off -> kod 77
+        self.exec_calls.clear()
+        self.status_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "active_profile": "proton-pl",
+                    "mode": "off",
+                    "nft_table_present": True,
+                }
+            ),
+            encoding="utf-8",
+        )
+        rc_ex_off = self.mod.run_split_cli(["--expect-mode", "exclude", "--", "chromium"], self.env)
+        self.assertEqual(rc_ex_off, 77)
+
+        # Brak aktywnego WG: --expect-mode exclude przepuszcza tylko jesli istnieje profil w trybie exclude
+        (self.sys_net / "proton-pl" / "uevent").unlink()
+        (self.profiles_dir / "p1.json").write_text(json.dumps({"split_mode": "only_in_tunnel"}), encoding="utf-8")
+        rc_inact_bad = self.mod.run_split_cli(["--expect-mode", "exclude", "--", "chromium"], self.env)
+        self.assertEqual(rc_inact_bad, 77)
+
+        (self.profiles_dir / "p2.json").write_text(json.dumps({"split_mode": "exclude"}), encoding="utf-8")
+        rc_inact_ok = self.mod.run_split_cli(["--expect-mode", "exclude", "--", "chromium"], self.env)
+        self.assertEqual(rc_inact_ok, 0)
 
 
 if __name__ == "__main__":

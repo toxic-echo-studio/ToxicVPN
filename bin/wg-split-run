@@ -36,6 +36,8 @@ except ImportError:  # pragma: no cover - awaryjny fallback przy uruchomieniu st
 HELPER_PATH = "/usr/local/libexec/wg-gui-helper"
 SPLIT_GROUP = "wg-split"
 GATING_EXIT_CODE = 77
+FWMARK_SPLIT = 0x100
+SPLIT_ROUTE_TABLE = 51825
 
 
 @dataclasses.dataclass
@@ -60,6 +62,7 @@ class SplitRunEnv:
     """Wstrzykiwalne srodowisko dla testow jednostkowych wg-split-run."""
 
     profiles_dir: Path = Path("/var/lib/wg-gui/profiles")
+    status_file: Path = Path("/run/wg-gui/status.json")
     sys_class_net: Path = Path("/sys/class/net")
     helper_path: str = HELPER_PATH
     cmd_runner: Callable[[list[str]], SimpleCmdResult] = _default_cmd_runner
@@ -104,23 +107,22 @@ def _has_specific_wg_interface(sys_class_net: Path, iface: str) -> bool:
     return any(line.strip() == "DEVTYPE=wireguard" for line in text.splitlines())
 
 
-def _any_profile_only_in_tunnel(profiles_dir: Path) -> bool:
+def _any_profile_with_mode(profiles_dir: Path, target_mode: str, *, fail_closed: bool) -> bool:
     try:
         st = os.stat(profiles_dir)
     except FileNotFoundError:
         return False
     except OSError:
-        # Fail-closed przy braku dostepu (np. PermissionError) lub bledzie odczytu
-        return True
+        return fail_closed
 
     if not stat.S_ISDIR(st.st_mode):
-        return True
+        return fail_closed
 
     try:
         with os.scandir(profiles_dir) as it:
             entries = list(it)
     except OSError:
-        return True
+        return fail_closed
 
     for entry in entries:
         if not entry.name.endswith(".json"):
@@ -128,12 +130,45 @@ def _any_profile_only_in_tunnel(profiles_dir: Path) -> bool:
         try:
             data = json.loads(Path(entry.path).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            return True
+            if fail_closed:
+                return True
+            continue
         if not isinstance(data, dict):
-            return True
-        if data.get("split_mode") == "only_in_tunnel":
+            if fail_closed:
+                return True
+            continue
+        if data.get("split_mode") == target_mode:
             return True
     return False
+
+
+def _any_profile_only_in_tunnel(profiles_dir: Path) -> bool:
+    return _any_profile_with_mode(profiles_dir, "only_in_tunnel", fail_closed=True)
+
+
+def _check_split_routing_without_root(env: SplitRunEnv, profile: str) -> bool:
+    rt_res = env.cmd_runner(["ip", "-4", "route", "show", "table", str(SPLIT_ROUTE_TABLE)])
+    if rt_res.returncode != 0:
+        return False
+    rt_lines = [ln.strip() for ln in rt_res.stdout.splitlines() if ln.strip()]
+    has_default_dev = any(ln.startswith("default ") and f"dev {profile}" in ln for ln in rt_lines)
+    has_blackhole = any("blackhole" in ln and "default" in ln for ln in rt_lines)
+    if not (has_default_dev and has_blackhole):
+        return False
+
+    rule_res = env.cmd_runner(["ip", "-4", "rule", "show"])
+    if rule_res.returncode != 0:
+        return False
+    rule_lines = [ln.strip() for ln in rule_res.stdout.splitlines() if ln.strip()]
+    fwmark_hex = f"0x{FWMARK_SPLIT:x}"
+    has_fwmark_rule = any(
+        (fwmark_hex in ln or f"fwmark {FWMARK_SPLIT}" in ln) and f"lookup {SPLIT_ROUTE_TABLE}" in ln
+        for ln in rule_lines
+    )
+    has_suppress_rule = any(
+        "lookup main" in ln and "suppress_prefixlength 0" in ln for ln in rule_lines
+    )
+    return has_fwmark_rule and has_suppress_rule
 
 
 def _fetch_helper_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
@@ -152,8 +187,41 @@ def _fetch_helper_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
     return None
 
 
-def _parse_cli_args(argv: list[str]) -> tuple[Optional[bool], list[str]]:
-    """Zwraca (require_vpn_override, cmd_args). Rzuca ValueError przy bledzie skladni."""
+def _fetch_runtime_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
+    """Pobiera status z sudo -n helper status lub z /run/wg-gui/status.json + weryfikacja bez roota."""
+    helper_data = _fetch_helper_status(env)
+    if helper_data is not None:
+        return helper_data
+
+    try:
+        raw = env.status_file.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    if not isinstance(data, dict):
+        return None
+    profile = data.get("active_profile")
+    mode = data.get("mode")
+    nft_present = data.get("nft_table_present")
+    if not isinstance(profile, str) or not profile or not isinstance(mode, str):
+        return None
+
+    active_ifaces = [profile] if _has_specific_wg_interface(env.sys_class_net, profile) else []
+    split_ok: Optional[bool] = None
+    if mode == "only_in_tunnel":
+        split_ok = bool(active_ifaces) and (nft_present is True) and _check_split_routing_without_root(env, profile)
+
+    return {
+        "nft_table_present": bool(nft_present),
+        "active_interfaces": active_ifaces,
+        "nft_meta": {"profile": profile, "mode": mode},
+        "split_routing_ok": split_ok,
+    }
+
+
+def _parse_cli_args(argv: list[str]) -> tuple[tuple[str, Optional[str]], list[str]]:
+    """Zwraca ((gating_kind, expected_mode), cmd_args). Rzuca ValueError przy bledzie skladni."""
     if "--" not in argv:
         raise ValueError("Brak separatora '--' przed komenda.")
     sep_idx = argv.index("--")
@@ -164,22 +232,42 @@ def _parse_cli_args(argv: list[str]) -> tuple[Optional[bool], list[str]]:
 
     require_flag = False
     allow_flag = False
-    for flag in flags:
+    expect_mode: Optional[str] = None
+    i = 0
+    while i < len(flags):
+        flag = flags[i]
         if flag == "--require-vpn":
             require_flag = True
         elif flag == "--allow-without-vpn":
             allow_flag = True
+        elif flag == "--expect-mode":
+            if i + 1 >= len(flags):
+                raise ValueError("Flaga --expect-mode wymaga wartosci (exclude lub only_in_tunnel).")
+            val = flags[i + 1]
+            if val not in ("exclude", "only_in_tunnel"):
+                raise ValueError(f"Niepoprawna wartosc --expect-mode: {val!r}")
+            expect_mode = val
+            i += 1
+        elif flag.startswith("--expect-mode="):
+            val = flag.split("=", 1)[1]
+            if val not in ("exclude", "only_in_tunnel"):
+                raise ValueError(f"Niepoprawna wartosc --expect-mode: {val!r}")
+            expect_mode = val
         else:
             raise ValueError(f"Nieznana flaga: {flag}")
+        i += 1
 
-    if require_flag and allow_flag:
-        raise ValueError("Flagi --require-vpn oraz --allow-without-vpn wykluczaja sie.")
+    active_modes = int(require_flag) + int(allow_flag) + int(expect_mode is not None)
+    if active_modes > 1:
+        raise ValueError("Flagi --require-vpn, --allow-without-vpn oraz --expect-mode wykluczaja sie.")
 
     if require_flag:
-        return True, cmd_args
+        return ("require", None), cmd_args
     if allow_flag:
-        return False, cmd_args
-    return None, cmd_args
+        return ("allow", None), cmd_args
+    if expect_mode is not None:
+        return ("expect", expect_mode), cmd_args
+    return ("auto", None), cmd_args
 
 
 def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
@@ -188,7 +276,7 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
     init_i18n()
 
     try:
-        require_override, cmd_args = _parse_cli_args(argv)
+        (gating_kind, expected_mode), cmd_args = _parse_cli_args(argv)
     except ValueError as exc:
         e.stderr.write(t("split_run.cli_error", error=exc))
         e.stderr.write(t("split_run.usage"))
@@ -219,10 +307,37 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
         return 1
 
     # 2. Decyzja gatingu VPN
-    if require_override is True:
+    require_vpn = False
+    if gating_kind == "require":
         require_vpn = True
-    elif require_override is False:
+    elif gating_kind == "allow":
         require_vpn = False
+    elif gating_kind == "expect":
+        if expected_mode == "only_in_tunnel":
+            require_vpn = True
+        else:
+            # --expect-mode exclude
+            if _has_active_wg_interface(e.sys_class_net):
+                status_data = _fetch_runtime_status(e)
+                if status_data is None:
+                    msg = t("split_run.status_unknown_msg")
+                    e.stderr.write(msg + "\n")
+                    _notify_user(e, t("split_run.status_unknown_title"), msg)
+                    return GATING_EXIT_CODE
+                nft_meta = status_data.get("nft_meta")
+                actual_mode = nft_meta.get("mode") if isinstance(nft_meta, dict) else None
+                if actual_mode != "exclude":
+                    msg = t("split_run.mode_mismatch_msg", expected="exclude", actual=actual_mode or "unknown")
+                    e.stderr.write(msg + "\n")
+                    _notify_user(e, t("split_run.mode_mismatch_title"), msg)
+                    return GATING_EXIT_CODE
+            else:
+                if not _any_profile_with_mode(e.profiles_dir, "exclude", fail_closed=False):
+                    msg = t("split_run.mode_mismatch_inactive_msg", expected="exclude")
+                    e.stderr.write(msg + "\n")
+                    _notify_user(e, t("split_run.mode_mismatch_title"), msg)
+                    return GATING_EXIT_CODE
+            require_vpn = False
     else:
         # Domyslny fail-closed: blokuj jesli ktorykolwiek profil ma only_in_tunnel
         require_vpn = _any_profile_only_in_tunnel(e.profiles_dir)
@@ -234,7 +349,7 @@ def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
             _notify_user(e, t("split_run.vpn_inactive_title"), msg)
             return GATING_EXIT_CODE
 
-        status_data = _fetch_helper_status(e)
+        status_data = _fetch_runtime_status(e)
         if status_data is None:
             msg = t("split_run.status_unknown_msg")
             e.stderr.write(msg + "\n")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import grp
+import hashlib
 import json
 import os
 import pwd
@@ -210,8 +211,22 @@ def get_autostart_states(
     return states
 
 
-def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
-    """Wywoluje bez roota wg-gui-helper version i porownuje z HELPER_API_VERSION."""
+def _file_sha256(path: Path) -> Optional[str]:
+    try:
+        h = hashlib.sha256()
+        with path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return None
+
+
+def check_helper_version(
+    env: Optional[ProbeEnv] = None,
+    app_dir: Optional[Path] = None,
+) -> dict[str, Any]:
+    """Wywoluje bez roota wg-gui-helper version i porownuje z HELPER_API_VERSION oraz SHA-256."""
     e = env or ProbeEnv()
     if not Path(e.helper_path).exists() and e.cmd_runner is _default_cmd_runner:
         return {
@@ -255,6 +270,20 @@ def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
             "expected_version": HELPER_API_VERSION,
             "message": t("probe.helper_mismatch", found=api_ver, expected=HELPER_API_VERSION),
         }
+
+    if app_dir is not None:
+        repo_helper = Path(app_dir) / "install" / "wg-gui-helper"
+        sys_helper = Path(e.helper_path)
+        if repo_helper.is_file() and sys_helper.is_file():
+            repo_hash = _file_sha256(repo_helper)
+            sys_hash = _file_sha256(sys_helper)
+            if repo_hash and sys_hash and repo_hash != sys_hash:
+                return {
+                    "status": "version_mismatch",
+                    "api_version": api_ver,
+                    "expected_version": HELPER_API_VERSION,
+                    "message": t("probe.helper_hash_mismatch"),
+                }
 
     return {
         "status": "ok",
@@ -347,7 +376,7 @@ def run_diagnostics(
         else ""
     )
 
-    helper_status = check_helper_version(e)
+    helper_status = check_helper_version(e, app_dir=app_dir)
     policy_present = e.policy_path.is_file()
 
     uid = e.getuid_fn()

@@ -38,6 +38,14 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
     exit 1
 fi
 
+if [[ "${E2E_ALLOW_DESTRUCTIVE_VM:-0}" != "1" ]]; then
+    if ! command -v systemd-detect-virt >/dev/null 2>&1 || ! systemd-detect-virt -q; then
+        echo "BLAD: Skrypt E2E wykonuje destrukcyjne operacje na /etc/wireguard i /etc/sudoers.d." >&2
+        echo "Uruchom wewnatrz VM albo ustaw E2E_ALLOW_DESTRUCTIVE_VM=1." >&2
+        exit 1
+    fi
+fi
+
 if [[ ! -d "$SRC_DIR" ]]; then
     echo "BLAD: Brak katalogu zrodlowego: ${SRC_DIR}" >&2
     exit 1
@@ -145,6 +153,21 @@ else
 fi
 
 # ------------------------------------------------------------------------------
+# Blok 3b: Negatywny test bezpieczenstwa (prefix bypass + NUL byte)
+# ------------------------------------------------------------------------------
+rm -f /tmp/WG_GUI_PWNED /tmp/WG_GUI_PWNED_NUL
+EVIL_PREF_PAYLOAD="$(python3 -c 'import json; conf="[Interface]\nPrivateKey = K=\nAddress = 10.2.0.9/32\n# WG-GUI-DISABLED-DNS: PostUp = touch /tmp/WG_GUI_PWNED\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0\n"; print(json.dumps({"is_import": True, "conf_text": conf}))')"
+EVIL_NUL_PAYLOAD="$(python3 -c 'import json; conf="[Interface]\nPrivateKey = K=\nAddress = 10.2.0.9/32\nPostU\x00p = touch /tmp/WG_GUI_PWNED_NUL\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0\n"; print(json.dumps({"is_import": True, "conf_text": conf}))')"
+if ! PKEXEC_UID="$TEST_UID" "$HELPER" save evil-pref >/dev/null 2>&1 <<<"$EVIL_PREF_PAYLOAD" && \
+   ! PKEXEC_UID="$TEST_UID" "$HELPER" save evil-nul >/dev/null 2>&1 <<<"$EVIL_NUL_PAYLOAD" && \
+   [[ ! -e /etc/wireguard/evil-pref.conf && ! -e /etc/wireguard/evil-nul.conf ]] && \
+   [[ ! -e /tmp/WG_GUI_PWNED && ! -e /tmp/WG_GUI_PWNED_NUL ]]; then
+    pass "E2E_3b_security_rejects_bypass" "odrzucono prefix bypass (# WG-GUI-DISABLED-DNS: PostUp) i bajt NUL"
+else
+    fail "E2E_3b_security_rejects_bypass" "helper nie odrzucil payloadu RCE!"
+fi
+
+# ------------------------------------------------------------------------------
 # Blok 4: Realny up, table inet wg_gui, rp_filter, utrata regul -> reapply
 # ------------------------------------------------------------------------------
 WAN_DEV="$(ip -4 route show default | awk '/default/ {for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')"
@@ -221,18 +244,27 @@ if ip -4 rule show | grep -q "0x100" && ip -6 rule show | grep -q "0x100" && \
        grep -q "default dev proton-ch-01" <<<"$RT_51825" && \
        grep -q "blackhole default" <<<"$RT_51825" && \
        grep -q "^85:" <<<"$R4_SHOW" && grep -q "^90:" <<<"$R4_SHOW" && grep -q "^100:" <<<"$R4_SHOW"; then
-        GRP_OUT="$(su - "$TEST_USER" -c "${APP_DST}/bin/wg-split-run --require-vpn -- id -gn")"
+        GRP_OUT="$(su - "$TEST_USER" -c "${APP_DST}/bin/wg-split-run --expect-mode only_in_tunnel -- id -gn")"
+        # Weryfikacja /run/wg-gui/status.json bez sudoers (po convenient off)
+        PKEXEC_UID="$TEST_UID" "$HELPER" convenient off >/dev/null
+        GRP_NO_SUDO="$(su - "$TEST_USER" -c "${APP_DST}/bin/wg-split-run --expect-mode only_in_tunnel -- id -gn")"
+        set +e
+        su - "$TEST_USER" -c "${APP_DST}/bin/wg-split-run --expect-mode exclude -- id -gn" >/dev/null 2>&1
+        RC_EXPECT_MISMATCH=$?
+        set -e
+        PKEXEC_UID="$TEST_UID" "$HELPER" convenient on >/dev/null
+
         su - "$TEST_USER" -c "sudo -n ${HELPER} down proton-ch-01" >/dev/null
         set +e
         su - "$TEST_USER" -c "${APP_DST}/bin/wg-split-run --require-vpn -- id -gn" >/dev/null 2>&1
         RC_BLOCKED=$?
         set -e
         GRP_ALLOW="$(su - "$TEST_USER" -c "${APP_DST}/bin/wg-split-run --allow-without-vpn -- id -gn")"
-        if [[ "$GRP_OUT" == "wg-split" && "$RC_BLOCKED" -eq 77 && "$GRP_ALLOW" == "wg-split" ]] && \
+        if [[ "$GRP_OUT" == "wg-split" && "$GRP_NO_SUDO" == "wg-split" && "$RC_EXPECT_MISMATCH" -eq 77 && "$RC_BLOCKED" -eq 77 && "$GRP_ALLOW" == "wg-split" ]] && \
            ! nft list table inet wg_gui >/dev/null 2>&1 && \
            ! ip -4 rule show | grep -q "0x100" && \
-           [[ -z "$(ip -4 route show table 51825)" ]]; then
-            pass "E2E_6_split_and_wg_split_run" "exclude + only_in_tunnel (51825+blackhole+pref 85/90/100) + wg-split-run (0/77/0) + down cleanup OK"
+           [[ -z "$(ip -4 route show table 51825)" && ! -e /run/wg-gui/status.json ]]; then
+            pass "E2E_6_split_and_wg_split_run" "exclude + only_in_tunnel + status.json bez sudoers + --expect-mode (0/0/77/77/0) + down cleanup OK"
         else
             fail "E2E_6_split_and_wg_split_run" "blad wg-split-run lub sprzatania down (out=${GRP_OUT}, rc=${RC_BLOCKED}, allow=${GRP_ALLOW})"
         fi

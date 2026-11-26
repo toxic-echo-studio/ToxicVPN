@@ -258,11 +258,16 @@ class SplitTunnelView(Gtk.ScrolledWindow):
             return
 
         mode = self._current_split_mode()
-        flag = "--require-vpn" if mode == "only_in_tunnel" else "--allow-without-vpn"
+        if mode in ("only_in_tunnel", "exclude"):
+            gating_args = ["--expect-mode", mode]
+            flag_label = f"--expect-mode {mode}"
+        else:
+            gating_args = ["--allow-without-vpn"]
+            flag_label = "--allow-without-vpn"
         split_run = str(self.app_dir / "bin" / "wg-split-run")
         try:
-            subprocess.Popen([split_run, flag, "--", *cmd_args], start_new_session=True)
-            self.on_notify(t("split.launched", flag=flag, exe=cmd_args[0]))
+            subprocess.Popen([split_run, *gating_args, "--", *cmd_args], start_new_session=True)
+            self.on_notify(t("split.launched", flag=flag_label, exe=cmd_args[0]))
         except OSError as exc:
             self.on_notify(t("split.launch_error", error=exc))
 

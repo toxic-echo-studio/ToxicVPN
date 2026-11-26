@@ -21,12 +21,13 @@ USER_DATA="${VM_DIR}/user-data"
 META_DATA="${VM_DIR}/meta-data"
 VM_SSH_KEY="${VM_SSH_KEY:-${VM_DIR}/vm_id_ed25519}"
 
-RUNTIME_DIR="${RUNTIME_DIR:-/tmp/worker}"
+RUNTIME_DIR="${RUNTIME_DIR:-${XDG_RUNTIME_DIR:-${VM_DIR}/run}}"
 CONSOLE_SOCK="${RUNTIME_DIR}/wg-gui-vm.sock"
 PID_FILE="${RUNTIME_DIR}/wg-gui-vm.pid"
 LOG_FILE="${RUNTIME_DIR}/wg-gui-vm.log"
 
 DEBIAN_CLOUD_URL="${DEBIAN_CLOUD_URL:-https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2}"
+SKIP_SHA512_VERIFY="${SKIP_SHA512_VERIFY:-0}"
 WARP_PROXY="${WARP_PROXY:-socks5h://127.0.0.1:40000}"
 
 VM_USER="${VM_USER:-root}"
@@ -106,6 +107,7 @@ cmd_init() {
     require_cmd cloud-localds
 
     mkdir -p "$VM_DIR" "$RUNTIME_DIR"
+    chmod 700 "$RUNTIME_DIR"
 
     if [[ -n "$local_img" ]]; then
         if [[ ! -r "$local_img" ]]; then
@@ -117,11 +119,31 @@ cmd_init() {
     elif [[ ! -f "$BASE_IMG" ]]; then
         require_cmd curl
         echo "Pobieranie obrazu Debian 13 genericcloud do ${BASE_IMG}..."
-        local -a curl_args=(-fL --retry 3 -o "${BASE_IMG}.part")
+        local -a curl_args=(-fL --retry 3)
         if [[ -n "$WARP_PROXY" ]]; then
             curl_args+=(--proxy "$WARP_PROXY")
         fi
-        curl "${curl_args[@]}" "$DEBIAN_CLOUD_URL"
+        curl "${curl_args[@]}" -o "${BASE_IMG}.part" "$DEBIAN_CLOUD_URL"
+        if [[ "$SKIP_SHA512_VERIFY" != "1" ]]; then
+            local base_url img_name sums_file expected_sha actual_sha
+            base_url="${DEBIAN_CLOUD_URL%/*}"
+            img_name="$(basename "$DEBIAN_CLOUD_URL")"
+            sums_file="${VM_DIR}/SHA512SUMS"
+            curl "${curl_args[@]}" -o "$sums_file" "${base_url}/SHA512SUMS"
+            expected_sha="$(awk -v f="$img_name" '$2 == f || $2 == ("*" f) {print $1; exit}' "$sums_file")"
+            if [[ -z "$expected_sha" ]]; then
+                echo "BLAD: Nie znaleziono sumy SHA512 dla ${img_name} w ${base_url}/SHA512SUMS." >&2
+                rm -f "${BASE_IMG}.part"
+                exit 1
+            fi
+            actual_sha="$(sha512sum "${BASE_IMG}.part" | awk '{print $1}')"
+            if [[ "$expected_sha" != "$actual_sha" ]]; then
+                echo "BLAD: Niezgodna suma SHA512 pobranego obrazu!" >&2
+                rm -f "${BASE_IMG}.part"
+                exit 1
+            fi
+            echo "Zweryfikowano sume SHA512 obrazu (${img_name})."
+        fi
         mv -f "${BASE_IMG}.part" "$BASE_IMG"
         echo "Pobrano obraz bazowy: ${BASE_IMG}."
     else
@@ -169,6 +191,7 @@ EOF
 cmd_start() {
     require_cmd qemu-system-x86_64
     mkdir -p "$RUNTIME_DIR"
+    chmod 700 "$RUNTIME_DIR"
 
     if is_running; then
         echo "VM juz dziala (PID $(cat "$PID_FILE"))."
