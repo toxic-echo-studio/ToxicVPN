@@ -1,0 +1,274 @@
+================================================================================
+ToxicVPN (wg-gui) - Technical Documentation (EN)
+Author: Toxic Echo studio (https://toxic-echo.studio)
+Target platform: Debian 13 (trixie) / XFCE (Python 3 + GTK 3)
+================================================================================
+
+1. OVERVIEW AND ARCHITECTURE
+----------------------------
+ToxicVPN (internal package and backend name: wg-gui) is a stateless desktop
+application for managing WireGuard VPN tunnels on Linux. Instead of running a
+custom networking daemon, it orchestrates native Linux networking primitives:
+  - wg-quick and systemd (wg-quick@<profile>.service)
+  - nftables (firewall table: table inet wg_gui)
+  - policy routing (ip rule / routing table 51825)
+  - system groups (wg-split + sg) for per-process Split Tunneling
+
+Live kernel reads (wg, nft -j, /sys/class/net/, systemctl, ip rule) and
+non-secret profile metadata in /var/lib/wg-gui/ serve as the single source of
+truth.
+
+Project directory layout:
+  wg-gui.py                  - GTK3 application entry point (org.toxicecho.toxicvpn)
+  core/
+    constants.py             - frozen constants (fwmark, paths, regexes, limits)
+    conf_parser.py           - lossless .conf parser and managed-block generator
+    desktop_gen.py           - XFCE Menu / Desktop shortcuts and wg-split-*.desktop
+    i18n.py                  - PL/EN i18n engine (stdlib, ~/.config/toxicvpn/ui.json)
+    runner.py                - wg-gui-helper transport (direct / sudo -n / pkexec)
+    system_probe.py          - non-root system probing and diagnostics
+    validator.py             - validation for profile names, IPv4, MTU, keepalive
+  ui/
+    main_window.py           - main window, telemetry, banners, Menu and tabs
+    profile_editor.py        - profile settings, Raw .conf Editor, Adopt dialog
+    split_tunnel_view.py     - Split Tunneling modes, launcher, .desktop generator
+    diagnostics_view.py      - environment checks, convenient mode, copyable commands
+    backup_dialog.py         - backup timeline viewer from manifest.json
+    about_dialog.py          - About dialog (ToxicVPN / Toxic Echo studio)
+    helpers.py               - pure UI formatting and action-state logic
+  locales/
+    pl.json                  - Polish translation catalog (291 keys)
+    en.json                  - English translation catalog (291 keys)
+  assets/
+    style.css                - dark GTK3 theme for XFCE
+    toxicvpn-logo.png        - application icon and logo (96x96 RGBA)
+    wg-gui.svg               - fallback SVG icon
+  bin/
+    wg-split-run             - unprivileged wrapper running apps in wg-split group
+  install/
+    wg-gui-helper            - single-file root backend (/usr/local/libexec/wg-gui-helper)
+    org.wggui.helper.policy  - Polkit policy (/usr/share/polkit-1/actions/)
+  scripts/
+    stage0_probe.sh          - Stage 0 capability probe (nftables/iproute2)
+    worker_vm_prep.sh        - Debian 13 test VM setup and lifecycle script
+    e2e_vm_test.sh           - automated E2E test suite inside the VM
+  tests/                     - unit, helper security, i18n, and UI smoke tests
+  docs/                      - SPEC_v5.1.md, CONTRACTS.md, and stage reports
+
+
+2. SECURITY MODEL AND THREAT BOUNDARIES
+---------------------------------------
+- Private key isolation:
+  WireGuard .conf files containing PrivateKey and PresharedKey stay exclusively
+  in /etc/wireguard/ (root:root, 0700/0600). They are never written to
+  /var/lib/wg-gui/ and never printed to helper stdout.
+- Zero package management:
+  Neither the GUI nor wg-gui-helper ever invokes apt or dpkg. The Diagnostics
+  tab only reports missing packages and renders copyable commands.
+- Privilege separation (Polkit vs optional sudoers convenient mode):
+  By default, every privileged operation requires Polkit (pkexec).
+  Optional convenient mode (/etc/sudoers.d/wg-gui) allows passwordless sudo -n
+  only for: status, up, down, switch, reapply.
+  Note: when convenient mode is enabled, any process under your user account
+  (including a browser running inside wg-split) can toggle the VPN tunnel.
+  File-modifying and admin commands (save, adopt, delete, restore, autostart,
+  convenient, emergency-reset) ALWAYS require Polkit.
+- Session Kill Switch (table inet wg_gui):
+  Protects against leaks while a VPN session is active and during atomic
+  profile switching (switch). It is not a permanent boot-time firewall when the
+  VPN is turned off.
+- IPv6 and LAN leak protection:
+  - block_ipv6: drops IPv6 leaks (NDP/MLD drop + admin-prohibited).
+  - block_ipv6_global: in only_in_tunnel mode blocks IPv6 outside wg-split too.
+  - block_lan: blocks RFC1918/CGNAT ranges (10.0.0.0/8, 172.16.0.0/12,
+    192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 224.0.0.0/4,
+    255.255.255.255/32) for tunneled traffic.
+  - rp_filter=2 (loose): temporarily applied during active sessions only on the
+    tunnel and WAN interfaces.
+- Native Split Tunneling limitations (GID wg-split):
+  1. Single-instance browsers (Firefox/Chromium) launched outside wg-split will
+     attach new launches to the existing process. Use a separate browser profile
+     (supported directly by the .desktop shortcut generator).
+  2. D-Bus / XDG Desktop Portal and systemd --user services do not inherit the
+     wg-split group.
+  3. Flatpak / Snap sandboxes may ignore the host session GID.
+  4. Files newly created by apps in wg-split receive the wg-split group.
+  5. Socketless kernel packets (RST/ICMP) have no skgid and bypass route_out.
+  6. After WAN interface changes (Wi-Fi <-> Ethernet roaming), click "Refresh
+     rules (reapply)".
+- Local DNS stub (127.0.0.53 / 127.0.0.1):
+  Split DNS (nat_out on port 53) requires a direct router or tunnel DNS. Local
+  stubs in /etc/resolv.conf are detected and reported in Diagnostics.
+- Multi-user warning:
+  Designed for single-user workstations. If the user's primary group is the
+  shared "users" group, Diagnostics shows a warning (other local users could
+  read /var/lib/wg-gui/).
+
+
+3. SYSTEM REQUIREMENTS AND INSTALLATION
+---------------------------------------
+Required packages on Debian 13 (trixie) / XFCE:
+  sudo apt update && sudo apt install -y \
+    wireguard-tools nftables openresolv iproute2 \
+    python3-gi gir1.2-gtk-3.0 polkitd pkexec mate-polkit
+
+Debian 13 notes:
+  - The official Polkit agent for XFCE is mate-polkit (process name:
+    /usr/libexec/polkit-mate-authentication-agent-1).
+  - nft and resolvconf are installed under /usr/sbin/; system_probe and the
+    helper automatically include /usr/local/sbin:/usr/sbin:/sbin in PATH.
+
+One-time Bootstrap (from the wg-gui/ project root):
+  1. Install root backend and Polkit policy:
+     sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/local/libexec/wg-gui-helper
+     sudo install -o root -g root -m 0644 install/org.wggui.helper.policy /usr/share/polkit-1/actions/org.wggui.helper.policy
+  2. Create non-secret metadata directory:
+     sudo install -d -o root -g "$(id -gn)" -m 0750 /var/lib/wg-gui /var/lib/wg-gui/profiles
+  3. Optional Split Tunneling group setup:
+     sudo groupadd -f wg-split
+     sudo usermod -aG wg-split "$USER"
+
+Important: After adding your user to wg-split, log out and log back in to your
+XFCE session so the group becomes active in os.getgroups().
+
+Updating helper and Polkit policy:
+  sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/local/libexec/wg-gui-helper
+  sudo install -o root -g root -m 0644 install/org.wggui.helper.policy /usr/share/polkit-1/actions/org.wggui.helper.policy
+
+Launching the application (with system Python 3 having python3-gi):
+  /usr/bin/python3 /path/to/wg-gui/wg-gui.py
+
+Application shortcuts (XFCE Menu and Desktop):
+  Available from "Menu v" in the main window and in the "Diagnostics & Install"
+  tab. Writes toxicvpn.desktop (0644 in ~/.local/share/applications/ and 0755
+  with metadata::xfce-exe-checksum on Desktop) and cleans up legacy
+  wg-gui.desktop files automatically.
+
+
+4. GRAPHICAL USER INTERFACE (GUI)
+---------------------------------
+Top status card:
+  - Profile selector, profile kind badge (full-tunnel / custom), status pill
+    (DISCONNECTED / CONNECTED / RULES LOST).
+  - Buttons: Connect VPN / Disconnect VPN / Switch profile, Refresh rules
+    (reapply), Check status (root), and "Menu v".
+  - RX/TX telemetry (non-root read from /sys/class/net/) and nftables flag
+    badges (KS, IPv6, LAN, Split) parsed from the table inet wg_gui comment.
+  - Expandable "Connection details" (Endpoint, handshake age, Public Key -
+    wrapped and selectable).
+  - Red alarm banner if table inet wg_gui disappears while a tunnel is active.
+
+Application menu ("Menu v"):
+  - Add/remove XFCE Menu and Desktop shortcuts.
+  - Interface language selector: Auto (system), Polski, English. Saved to
+    ~/.config/toxicvpn/ui.json; displays a "Restart now" banner (restarts via
+    os.execv).
+  - "About" dialog with logo, ToxicVPN title, and link to
+    https://toxic-echo.studio.
+
+Four tabs:
+  1. Profile settings:
+     - Import .conf (Proton VPN configs with ::/0 and long names like
+       wg-PL-FREE-102.conf are shortened to <= 15 chars, e.g. proton-pl-102,
+       preserving Address/AllowedIPs).
+     - Adopt existing profiles from /etc/wireguard/ (original file preserved as
+       an immutable .VPNbak0 backup).
+     - Backups / Rollback: inspect manifest.json timeline, undo 1 or 2 steps,
+       restore a selected step or original .VPNbak0.
+     - Delete profile: Archive (moves to .wg-gui-archive/) or Purge.
+     - Toggles: Autostart (max 1 profile), Kill Switch, Block LAN, Block IPv6,
+       Global IPv6 block, DNS mode (Tunnel / Custom IPv4 / System), MTU
+       (1280..1500), PersistentKeepalive (0..65535).
+  2. Split Tunneling:
+     - Modes: off (all traffic via tunnel), exclude (wg-split bypasses via WAN,
+       optional Fallback DNS), only_in_tunnel (only wg-split uses VPN).
+     - Custom profiles (multi-peer or missing 0.0.0.0/0) have Split Tunneling
+       locked.
+     - Quick launcher and ~/.local/share/applications/wg-split-*.desktop
+       generator (with separate browser profile option and explicit gating flag).
+  3. Raw .conf Editor:
+     - Live-validated user section editor paired with a read-only preview of
+       the managed block (# --- BEGIN WG-GUI MANAGED --- ... # --- END WG-GUI MANAGED ---).
+  4. Diagnostics & Install:
+     - Checks: wg-gui-helper (API v1), Polkit policy, running Polkit agent,
+       binaries (wg, wg-quick, nft, resolvconf, pkexec, sg), python3-gi/Gtk 3.0,
+       primary group, wg-split group, local DNS stub.
+     - Convenient mode (sudoers) toggle with security warning.
+     - XFCE Menu / Desktop shortcut controls and copyable admin command blocks
+       (apt, bootstrap, update_helper, emergency_reset, uninstall).
+
+
+5. CLI REFERENCE AND NETWORK CONSTANTS
+--------------------------------------
+Frozen constants (core/constants.py and docs/CONTRACTS.md):
+  - HELPER_API_VERSION = 1
+  - HELPER_PATH = /usr/local/libexec/wg-gui-helper
+  - POLICY_PATH = /usr/share/polkit-1/actions/org.wggui.helper.policy
+  - FWMARK_WG_QUICK = 0xca6c
+  - FWMARK_SPLIT = 0x100
+  - SPLIT_ROUTE_TABLE = 51825
+  - Profile name regex: ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}$ (forbidden: all,
+    default, lo, tunl0, sit0, gre0, gretap0, erspan0)
+  - Forbidden user .conf directives: PreUp, PostUp, PreDown, PostDown,
+    SaveConfig, Table, FwMark
+
+wg-gui-helper subcommands (15 subcommands, JSON output):
+  - Unprivileged: version
+  - Status / tunnel (Polkit or convenient sudo -n):
+    status [profile], up <profile>, down <profile>, switch <profile>, reapply <profile>
+  - Modification / admin (always Polkit pkexec or root):
+    save <profile>, adopt <scan|import ...>, delete <profile> <archive|purge>,
+    restore <profile> <original|back <1|2>|step <id>>,
+    autostart <profile> <on|off>, convenient <on|off>, emergency-reset
+  - systemd / wg-quick hooks (root only):
+    hook-up <profile>, hook-down <profile>
+
+User wrapper bin/wg-split-run:
+  Usage:
+    wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]
+  Behavior:
+    - Verifies wg-split group existence and membership in os.getgroups().
+    - Without override flags, defaults to fail-closed: if any managed profile
+      uses only_in_tunnel, requires an active WireGuard interface (and active
+      nftables table when convenient mode is enabled).
+    - Exit code 77 (SPLIT_GATING_EXIT_CODE): launch blocked by VPN gating or
+      missing nftables rules.
+    - Exit code 2: CLI syntax error. Exit code 1: wg-split group error.
+
+
+6. EMERGENCY RECOVERY, UNINSTALL AND TESTS
+------------------------------------------
+Emergency recovery (immediately remove firewall table and routing rules):
+  sudo /usr/local/libexec/wg-gui-helper emergency-reset
+
+Emergency 1-liner without helper:
+  sudo nft destroy table inet wg_gui 2>/dev/null || true
+  while sudo ip -4 rule del fwmark 0x100 2>/dev/null; do :; done
+  while sudo ip -6 rule del fwmark 0x100 2>/dev/null; do :; done
+  sudo ip -4 route flush table 51825 2>/dev/null || true
+
+Full uninstall:
+  sudo /usr/local/libexec/wg-gui-helper emergency-reset 2>/dev/null || true
+  sudo rm -f /usr/local/libexec/wg-gui-helper \
+    /usr/share/polkit-1/actions/org.wggui.helper.policy \
+    /etc/sudoers.d/wg-gui
+  sudo rm -rf /var/lib/wg-gui /run/wg-gui
+  sudo groupdel wg-split 2>/dev/null || true
+  rm -f ~/.local/share/applications/toxicvpn.desktop \
+    ~/.local/share/applications/wg-gui.desktop \
+    "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/toxicvpn.desktop" \
+    "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/wg-gui.desktop"
+  # Original configs prior to adoption/import remain in /etc/wireguard/*.conf.VPNbak0
+
+Local unit tests (stdlib unittest, zero system modifications):
+  ./.venv/bin/python -m py_compile wg-gui.py ui/*.py core/*.py install/wg-gui-helper bin/wg-split-run
+  ./.venv/bin/python -m unittest discover -s tests -v
+
+E2E tests on Debian 13 test VM (Worker1):
+  ./scripts/worker_vm_prep.sh init
+  ./scripts/worker_vm_prep.sh start
+  # inside VM as root:
+  bash /tmp/wg-gui-src/scripts/e2e_vm_test.sh /tmp/wg-gui-src
+  # after tests:
+  ./scripts/worker_vm_prep.sh stop
+================================================================================
