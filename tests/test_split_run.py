@@ -1,0 +1,170 @@
+"""Testy jednostkowe wrappera uzytkownika bin/wg-split-run."""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import io
+import json
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+SPLIT_RUN_FILE = PROJECT_ROOT / "bin" / "wg-split-run"
+
+
+def load_split_run_module() -> types.ModuleType:
+    mod_name = "wg_split_run_mod"
+    if mod_name in sys.modules:
+        return sys.modules[mod_name]
+    loader = importlib.machinery.SourceFileLoader(mod_name, str(SPLIT_RUN_FILE))
+    spec = importlib.util.spec_from_loader(mod_name, loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[mod_name] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+class TestSplitRun(unittest.TestCase):
+    """Weryfikuje gating VPN, skladnie CLI, obsluge grupy wg-split i shlex.join."""
+
+    def setUp(self) -> None:
+        self.mod = load_split_run_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.profiles_dir = self.root / "var/lib/wg-gui/profiles"
+        self.sys_net = self.root / "sys/class/net"
+        self.profiles_dir.mkdir(parents=True)
+        self.sys_net.mkdir(parents=True)
+        self.stderr = io.StringIO()
+        self.exec_calls: list[tuple[str, list[str]]] = []
+        self.cmd_calls: list[list[str]] = []
+        self.convenient_nft_present: Any = None
+        self.active_gids = [1000, 987]
+        self.group_exists = True
+        self.group_members = ["mighn"]
+
+        self.env = self.mod.SplitRunEnv(
+            profiles_dir=self.profiles_dir,
+            sys_class_net=self.sys_net,
+            cmd_runner=self._fake_cmd,
+            execvp_fn=self._fake_execvp,
+            grp_getgrnam=self._fake_grp,
+            pwd_getpwuid=lambda _u: types.SimpleNamespace(pw_name="mighn"),
+            getuid_fn=lambda: 1000,
+            getgroups_fn=lambda: list(self.active_gids),
+            stderr=self.stderr,
+        )
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _fake_grp(self, name: str) -> Any:
+        if not self.group_exists or name != "wg-split":
+            raise KeyError(name)
+        return types.SimpleNamespace(gr_gid=987, gr_mem=list(self.group_members))
+
+    def _fake_cmd(self, argv: list[str]) -> Any:
+        self.cmd_calls.append(list(argv))
+        if argv[:2] == ["sudo", "-n"] and self.convenient_nft_present is not None:
+            return self.mod.SimpleCmdResult(
+                0,
+                json.dumps(
+                    {
+                        "ok": True,
+                        "command": "status",
+                        "data": {"nft_table_present": bool(self.convenient_nft_present)},
+                    }
+                ),
+            )
+        return self.mod.SimpleCmdResult(1, "", "")
+
+    def _fake_execvp(self, file: str, argv: list[str]) -> None:
+        self.exec_calls.append((file, list(argv)))
+
+    def _enable_wg_iface(self, name: str = "proton-pl") -> None:
+        d = self.sys_net / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "uevent").write_text(f"DEVTYPE=wireguard\nINTERFACE={name}\n", encoding="utf-8")
+
+    def test_require_vpn_blocks_without_wg_and_blocks_on_missing_nft(self) -> None:
+        # Brak interfejsu WG -> exit 77
+        rc = self.mod.run_split_cli(["--require-vpn", "--", "firefox"], self.env)
+        self.assertEqual(rc, 77)
+        self.assertEqual(self.exec_calls, [])
+
+        # WG jest UP, ale tryb wygodny zglasza nft_table_present=False -> exit 77
+        self._enable_wg_iface()
+        self.convenient_nft_present = False
+        rc2 = self.mod.run_split_cli(["--require-vpn", "--", "firefox"], self.env)
+        self.assertEqual(rc2, 77)
+        self.assertEqual(self.exec_calls, [])
+
+        # WG UP + nft_table_present=True -> przepuszcza z poprawnym shlex.join
+        self.convenient_nft_present = True
+        rc3 = self.mod.run_split_cli(
+            ["--require-vpn", "--", "firefox", "--title", 'hello "world" test'],
+            self.env,
+        )
+        self.assertEqual(rc3, 0)
+        self.assertEqual(len(self.exec_calls), 1)
+        file_arg, exec_argv = self.exec_calls[0]
+        self.assertEqual(file_arg, "sg")
+        self.assertEqual(exec_argv[:3], ["sg", "wg-split", "-c"])
+        self.assertIn("exec firefox --title", exec_argv[3])
+        self.assertIn('hello "world" test', exec_argv[3])
+
+    def test_allow_without_vpn_passes_when_vpn_down(self) -> None:
+        rc = self.mod.run_split_cli(["--allow-without-vpn", "--", "echo", "ok"], self.env)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(self.exec_calls), 1)
+
+    def test_default_fail_closed_without_flags(self) -> None:
+        # Brak profili only_in_tunnel -> przepuszcza przy wylaczonym VPN
+        (self.profiles_dir / "p1.json").write_text(json.dumps({"split_mode": "exclude"}), encoding="utf-8")
+        rc_pass = self.mod.run_split_cli(["--", "echo", "ok"], self.env)
+        self.assertEqual(rc_pass, 0)
+        self.assertEqual(len(self.exec_calls), 1)
+
+        # Profil z only_in_tunnel + brak WG -> blokuje (exit 77)
+        self.exec_calls.clear()
+        (self.profiles_dir / "p2.json").write_text(json.dumps({"split_mode": "only_in_tunnel"}), encoding="utf-8")
+        rc_block = self.mod.run_split_cli(["--", "echo", "ok"], self.env)
+        self.assertEqual(rc_block, 77)
+        self.assertEqual(self.exec_calls, [])
+
+    def test_syntax_errors_return_exit_2(self) -> None:
+        bad_argvs = [
+            [],
+            ["firefox"],
+            ["--require-vpn", "--"],
+            ["--require-vpn", "--allow-without-vpn", "--", "firefox"],
+            ["--unknown-flag", "--", "firefox"],
+        ]
+        for argv in bad_argvs:
+            with self.subTest(argv=argv):
+                rc = self.mod.run_split_cli(argv, self.env)
+                self.assertEqual(rc, 2)
+
+    def test_missing_group_or_relogin_required(self) -> None:
+        self.group_exists = False
+        rc1 = self.mod.run_split_cli(["--allow-without-vpn", "--", "echo", "ok"], self.env)
+        self.assertEqual(rc1, 1)
+        self.assertIn("Brak grupy systemowej", self.stderr.getvalue())
+
+        self.stderr.truncate(0)
+        self.stderr.seek(0)
+        self.group_exists = True
+        self.active_gids = [1000]  # jest w /etc/group, ale nie w biezacej sesji
+        rc2 = self.mod.run_split_cli(["--allow-without-vpn", "--", "echo", "ok"], self.env)
+        self.assertEqual(rc2, 1)
+        self.assertIn("Przeloguj sesje XFCE", self.stderr.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

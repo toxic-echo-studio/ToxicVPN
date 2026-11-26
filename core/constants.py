@@ -1,0 +1,68 @@
+"""Wspolne stale warstwy uzytkownika wg-gui (1:1 z docs/CONTRACTS.md)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+HELPER_API_VERSION = 1
+HELPER_PATH = "/usr/local/libexec/wg-gui-helper"
+POLICY_PATH = "/usr/share/polkit-1/actions/org.wggui.helper.policy"
+
+VAR_LIB_DIR = Path("/var/lib/wg-gui")
+PROFILES_DIR = VAR_LIB_DIR / "profiles"
+MANIFEST_PATH = VAR_LIB_DIR / "manifest.json"
+SYS_CLASS_NET = Path("/sys/class/net")
+RESOLV_CONF_PATH = Path("/etc/resolv.conf")
+
+FWMARK_WG_QUICK = 0xca6c
+FWMARK_SPLIT = 0x100
+SPLIT_ROUTE_TABLE = 51825
+
+PROFILE_NAME_REGEX = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}$"
+IFACE_NAME_REGEX = r"^[a-zA-Z0-9_.-]{1,15}$"
+SOURCE_FILENAME_REGEX = r"^[a-zA-Z0-9_.-]+\.conf$"
+
+FORBIDDEN_PROFILE_NAMES = (
+    "all",
+    "default",
+    "lo",
+    "tunl0",
+    "sit0",
+    "gre0",
+    "gretap0",
+    "erspan0",
+)
+
+FORBIDDEN_CONF_DIRECTIVES = (
+    "preup",
+    "postup",
+    "predown",
+    "postdown",
+    "saveconfig",
+    "table",
+    "fwmark",
+)
+
+MANAGED_BLOCK_BEGIN = "# --- BEGIN WG-GUI MANAGED ---"
+MANAGED_BLOCK_END = "# --- END WG-GUI MANAGED ---"
+DISABLED_DNS_PREFIX = "# WG-GUI-DISABLED-DNS: "
+
+VALID_SPLIT_MODES = ("off", "exclude", "only_in_tunnel")
+VALID_DNS_MODES = ("tunnel", "custom", "system")
+
+CONVENIENT_COMMANDS = ("status", "up", "down", "switch", "reapply")
+PKEXEC_ONLY_COMMANDS = (
+    "save",
+    "adopt",
+    "delete",
+    "restore",
+    "autostart",
+    "convenient",
+    "emergency-reset",
+)
+
+SPLIT_GATING_EXIT_CODE = 77
+MTU_MIN = 1280
+MTU_MAX = 1500
+KEEPALIVE_MIN = 0
+KEEPALIVE_MAX = 65535

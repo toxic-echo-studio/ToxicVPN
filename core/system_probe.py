@@ -1,0 +1,404 @@
+"""Bezstanowy odczyt stanu systemu i diagnostyka bez uprawnien roota."""
+
+from __future__ import annotations
+
+import dataclasses
+import grp
+import json
+import os
+import pwd
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+from core.constants import (
+    HELPER_API_VERSION,
+    HELPER_PATH,
+    POLICY_PATH,
+    RESOLV_CONF_PATH,
+    SYS_CLASS_NET,
+    VAR_LIB_DIR,
+)
+from core.validator import is_wireguard_iface
+
+POLKIT_AGENTS = (
+    "xfce-polkit",
+    "polkit-gnome-authentication-agent-1",
+    "lxpolkit",
+    "mate-polkit",
+    "polkit-kde-authentication-agent-1",
+)
+
+TOOL_SPECS = (
+    ("wg", "wireguard-tools", "Interfejs CLI WireGuard"),
+    ("wg-quick", "wireguard-tools", "Skrypt podnoszenia i zamykania tuneli WireGuard"),
+    ("nft", "nftables", "Zapora sieciowa (Kill Switch, blokada IPv6, Split DNS)"),
+    ("resolvconf", "openresolv", "Zarzadzanie DNS przez wg-quick"),
+    ("pkexec", "polkitd", "Okienko uwierzytelniania administratora Polkit"),
+    ("sg", "login", "Uruchamianie aplikacji w grupie wg-split"),
+)
+
+
+@dataclasses.dataclass
+class ProbeCmdResult:
+    """Wynik komendy pomocniczej w system_probe."""
+
+    returncode: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+def _default_cmd_runner(argv: list[str]) -> ProbeCmdResult:
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, shell=False, check=False)
+        return ProbeCmdResult(proc.returncode, proc.stdout, proc.stderr)
+    except OSError as exc:
+        return ProbeCmdResult(127, "", str(exc))
+
+
+def _default_proc_names() -> set[str]:
+    names: set[str] = set()
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return names
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            comm = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
+            if comm:
+                names.add(comm)
+            cmdline = (entry / "cmdline").read_bytes().split(b"\x00")
+            if cmdline and cmdline[0]:
+                names.add(os.path.basename(cmdline[0].decode("utf-8", errors="replace")))
+        except OSError:
+            continue
+    return names
+
+
+@dataclasses.dataclass
+class ProbeEnv:
+    """Wstrzykiwalne sciezki i funkcje systemowe dla testow jednostkowych."""
+
+    var_lib_dir: Path = VAR_LIB_DIR
+    sys_class_net: Path = SYS_CLASS_NET
+    resolv_conf_path: Path = RESOLV_CONF_PATH
+    helper_path: str = HELPER_PATH
+    policy_path: Path = Path(POLICY_PATH)
+    cmd_runner: Callable[[list[str]], ProbeCmdResult] = _default_cmd_runner
+    which_fn: Callable[[str], Optional[str]] = shutil.which
+    pwd_getpwuid: Callable[[int], Any] = pwd.getpwuid
+    grp_getgrgid: Callable[[int], Any] = grp.getgrgid
+    grp_getgrnam: Callable[[str], Any] = grp.getgrnam
+    getuid_fn: Callable[[], int] = os.getuid
+    getgroups_fn: Callable[[], list[int]] = os.getgroups
+    proc_names_fn: Callable[[], set[str]] = _default_proc_names
+    gtk3_check_fn: Optional[Callable[[], bool]] = None
+
+    @property
+    def profiles_dir(self) -> Path:
+        return self.var_lib_dir / "profiles"
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.var_lib_dir / "manifest.json"
+
+
+def load_managed_profiles(env: Optional[ProbeEnv] = None) -> list[dict[str, Any]]:
+    """Odczytuje nietajne pliki /var/lib/wg-gui/profiles/*.json bez roota."""
+    e = env or ProbeEnv()
+    profiles: list[dict[str, Any]] = []
+    try:
+        if not e.profiles_dir.is_dir():
+            return []
+        for path in sorted(e.profiles_dir.glob("*.json"), key=lambda p: p.name):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    profiles.append(data)
+            except (OSError, json.JSONDecodeError):
+                continue
+    except PermissionError:
+        return []
+    return profiles
+
+
+def load_manifest(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
+    """Odczytuje /var/lib/wg-gui/manifest.json (lub zwraca pusty schemat)."""
+    e = env or ProbeEnv()
+    try:
+        if not e.manifest_path.is_file():
+            return {"schema_version": 1, "next_step_id": 1, "entries": []}
+        data = json.loads(e.manifest_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and "entries" in data:
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {"schema_version": 1, "next_step_id": 1, "entries": []}
+
+
+def _read_int_file(path: Path) -> int:
+    try:
+        return int(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def scan_wireguard_interfaces(env: Optional[ProbeEnv] = None) -> list[dict[str, Any]]:
+    """Skanuje /sys/class/net/*/uevent (DEVTYPE=wireguard) i statystyki rx/tx."""
+    e = env or ProbeEnv()
+    if not e.sys_class_net.is_dir():
+        return []
+    result: list[dict[str, Any]] = []
+    for entry in sorted(e.sys_class_net.iterdir(), key=lambda p: p.name):
+        if not is_wireguard_iface(e.sys_class_net, entry.name):
+            continue
+        operstate = "unknown"
+        try:
+            operstate = (entry / "operstate").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            pass
+        result.append(
+            {
+                "name": entry.name,
+                "operstate": operstate,
+                "rx_bytes": _read_int_file(entry / "statistics" / "rx_bytes"),
+                "tx_bytes": _read_int_file(entry / "statistics" / "tx_bytes"),
+            }
+        )
+    return result
+
+
+def get_autostart_states(
+    profile_names: Iterable[str],
+    env: Optional[ProbeEnv] = None,
+) -> dict[str, bool]:
+    """Sprawdza systemctl is-enabled wg-quick@<profil>.service bez roota."""
+    e = env or ProbeEnv()
+    states: dict[str, bool] = {}
+    for prof in profile_names:
+        res = e.cmd_runner(["systemctl", "is-enabled", f"wg-quick@{prof}.service"])
+        states[prof] = res.returncode == 0 and res.stdout.strip() == "enabled"
+    return states
+
+
+def check_helper_version(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
+    """Wywoluje bez roota wg-gui-helper version i porownuje z HELPER_API_VERSION."""
+    e = env or ProbeEnv()
+    if not Path(e.helper_path).exists() and e.cmd_runner is _default_cmd_runner:
+        return {
+            "status": "missing",
+            "api_version": None,
+            "expected_version": HELPER_API_VERSION,
+            "message": f"Brak zainstalowanego helpera: {e.helper_path}",
+        }
+
+    res = e.cmd_runner([e.helper_path, "version"])
+    if res.returncode == 127:
+        return {
+            "status": "missing",
+            "api_version": None,
+            "expected_version": HELPER_API_VERSION,
+            "message": f"Nie mozna uruchomic helpera {e.helper_path}: {res.stderr.strip()}",
+        }
+    try:
+        payload = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return {
+            "status": "error",
+            "api_version": None,
+            "expected_version": HELPER_API_VERSION,
+            "message": f"Niepoprawny JSON z helpera (rc={res.returncode}): {res.stderr.strip()}",
+        }
+
+    if not payload.get("ok"):
+        return {
+            "status": "error",
+            "api_version": None,
+            "expected_version": HELPER_API_VERSION,
+            "message": str(payload.get("message", "Nieznany blad helpera")),
+        }
+
+    api_ver = payload.get("data", {}).get("api_version")
+    if api_ver != HELPER_API_VERSION:
+        return {
+            "status": "version_mismatch",
+            "api_version": api_ver,
+            "expected_version": HELPER_API_VERSION,
+            "message": f"Niezgodna wersja API helpera: {api_ver} (wymagana {HELPER_API_VERSION}).",
+        }
+
+    return {
+        "status": "ok",
+        "api_version": api_ver,
+        "expected_version": HELPER_API_VERSION,
+        "message": "OK",
+    }
+
+
+def probe_convenient_mode(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
+    """Sprawdza tryb wygodny wylacznie przez sudo -n <helper> status (bez stat na /etc/sudoers.d/)."""
+    e = env or ProbeEnv()
+    res = e.cmd_runner(["sudo", "-n", e.helper_path, "status", ""])
+    if res.returncode != 0:
+        return {"convenient_active": False, "status_data": None}
+    try:
+        payload = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return {"convenient_active": False, "status_data": None}
+    if isinstance(payload, dict) and payload.get("ok") is True:
+        return {"convenient_active": True, "status_data": payload.get("data")}
+    return {"convenient_active": False, "status_data": None}
+
+
+def _check_gtk3_available(env: ProbeEnv) -> bool:
+    if env.gtk3_check_fn is not None:
+        return env.gtk3_check_fn()
+    res = env.cmd_runner(
+        [
+            "/usr/bin/python3",
+            "-c",
+            "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk",
+        ]
+    )
+    return res.returncode == 0
+
+
+def _detect_stub_dns(resolv_conf_path: Path) -> list[str]:
+    stubs: list[str] = []
+    try:
+        text = resolv_conf_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return stubs
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("nameserver "):
+            addr = stripped.split(None, 1)[1].strip()
+            if addr in ("127.0.0.53", "127.0.0.1", "::1"):
+                stubs.append(addr)
+    return stubs
+
+
+def run_diagnostics(
+    app_dir: Path,
+    env: Optional[ProbeEnv] = None,
+) -> dict[str, Any]:
+    """Generuje kompletny raport diagnostyczny i gotowe polecenia (bez wywolywania apt)."""
+    e = env or ProbeEnv()
+    tools: list[dict[str, Any]] = []
+    missing_packages: list[str] = []
+
+    for binary, pkg, role in TOOL_SPECS:
+        found = e.which_fn(binary) is not None
+        tools.append({"name": binary, "package": pkg, "role": role, "present": found})
+        if not found and pkg not in missing_packages:
+            missing_packages.append(pkg)
+
+    gtk3_ok = _check_gtk3_available(e)
+    tools.append(
+        {
+            "name": "python3-gi + Gtk 3.0",
+            "package": "python3-gi gir1.2-gtk-3.0",
+            "role": "Interfejs graficzny GTK3 dla XFCE",
+            "present": gtk3_ok,
+        }
+    )
+    if not gtk3_ok:
+        for p in ("python3-gi", "gir1.2-gtk-3.0"):
+            if p not in missing_packages:
+                missing_packages.append(p)
+
+    apt_install_cmd = (
+        f"sudo apt update && sudo apt install -y {' '.join(missing_packages)}"
+        if missing_packages
+        else ""
+    )
+
+    helper_status = check_helper_version(e)
+    policy_present = e.policy_path.is_file()
+
+    running_procs = e.proc_names_fn()
+    detected_agents = [agent for agent in POLKIT_AGENTS if agent in running_procs]
+
+    uid = e.getuid_fn()
+    username = "user"
+    primary_group = "unknown"
+    primary_group_warning = False
+    try:
+        pw = e.pwd_getpwuid(uid)
+        username = pw.pw_name
+        primary_group = e.grp_getgrgid(pw.pw_gid).gr_name
+        primary_group_warning = primary_group == "users"
+    except KeyError:
+        pass
+
+    wg_split_exists = False
+    wg_split_in_etc_group = False
+    wg_split_active_in_session = False
+    wg_split_relogin_needed = False
+    try:
+        gr = e.grp_getgrnam("wg-split")
+        wg_split_exists = True
+        wg_split_in_etc_group = username in gr.gr_mem or (
+            primary_group == "wg-split"
+        )
+        wg_split_active_in_session = int(gr.gr_gid) in set(e.getgroups_fn())
+        wg_split_relogin_needed = wg_split_in_etc_group and not wg_split_active_in_session
+    except KeyError:
+        pass
+
+    stub_dns = _detect_stub_dns(e.resolv_conf_path)
+    conv_probe = probe_convenient_mode(e)
+
+    app_path = str(app_dir)
+    commands = {
+        "apt_install": apt_install_cmd,
+        "bootstrap": (
+            f"sudo install -o root -g root -m 0755 {app_path}/install/wg-gui-helper {e.helper_path}\n"
+            f"sudo install -o root -g root -m 0644 {app_path}/install/org.wggui.helper.policy {e.policy_path}\n"
+            f"sudo groupadd -f wg-split && sudo usermod -aG wg-split {username}\n"
+            f"sudo install -d -o root -g {primary_group} -m 0750 /var/lib/wg-gui /var/lib/wg-gui/profiles"
+        ),
+        "update_helper": (
+            f"sudo install -o root -g root -m 0755 {app_path}/install/wg-gui-helper {e.helper_path}\n"
+            f"sudo install -o root -g root -m 0644 {app_path}/install/org.wggui.helper.policy {e.policy_path}"
+        ),
+        "emergency_reset": (
+            f"sudo {e.helper_path} emergency-reset\n"
+            "# Awaryjny 1-liner bez helpera:\n"
+            "sudo nft destroy table inet wg_gui; "
+            "sudo ip -4 rule del fwmark 0x100 2>/dev/null || true; "
+            "sudo ip -6 rule del fwmark 0x100 2>/dev/null || true; "
+            "sudo ip -4 route flush table 51825 2>/dev/null || true"
+        ),
+        "uninstall": (
+            f"sudo {e.helper_path} emergency-reset 2>/dev/null || true\n"
+            f"sudo rm -f {e.helper_path} {e.policy_path} /etc/sudoers.d/wg-gui\n"
+            "sudo rm -rf /var/lib/wg-gui /run/wg-gui\n"
+            "sudo groupdel wg-split 2>/dev/null || true\n"
+            "# Oryginalne konfiguracje sprzed zarzadzania znajduja sie w /etc/wireguard/*.conf.VPNbak0"
+        ),
+    }
+
+    return {
+        "tools": tools,
+        "missing_packages": missing_packages,
+        "helper": helper_status,
+        "policy_present": policy_present,
+        "polkit_agents": detected_agents,
+        "username": username,
+        "primary_group": primary_group,
+        "primary_group_warning": primary_group_warning,
+        "wg_split": {
+            "exists": wg_split_exists,
+            "in_etc_group": wg_split_in_etc_group,
+            "active_in_session": wg_split_active_in_session,
+            "relogin_needed": wg_split_relogin_needed,
+        },
+        "stub_dns_detected": bool(stub_dns),
+        "stub_dns_servers": stub_dns,
+        "convenient_active": conv_probe["convenient_active"],
+        "status_data": conv_probe["status_data"],
+        "commands": commands,
+    }

@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""wg-split-run - wrapper uzytkownika uruchamiajacy aplikacje w grupie wg-split.
+
+Dziala wylacznie z uprawnieniami zwyklego uzytkownika (zero SUID/sudo).
+Skladnia:
+  wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import grp
+import json
+import os
+import pwd
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable, Optional, TextIO
+
+HELPER_PATH = "/usr/local/libexec/wg-gui-helper"
+SPLIT_GROUP = "wg-split"
+GATING_EXIT_CODE = 77
+
+
+@dataclasses.dataclass
+class SimpleCmdResult:
+    """Wynik pomocniczego wywolania podprocesu."""
+
+    returncode: int
+    stdout: str = ""
+    stderr: str = ""
+
+
+def _default_cmd_runner(argv: list[str]) -> SimpleCmdResult:
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, shell=False, check=False)
+        return SimpleCmdResult(proc.returncode, proc.stdout, proc.stderr)
+    except OSError as exc:
+        return SimpleCmdResult(127, "", str(exc))
+
+
+@dataclasses.dataclass
+class SplitRunEnv:
+    """Wstrzykiwalne srodowisko dla testow jednostkowych wg-split-run."""
+
+    profiles_dir: Path = Path("/var/lib/wg-gui/profiles")
+    sys_class_net: Path = Path("/sys/class/net")
+    helper_path: str = HELPER_PATH
+    cmd_runner: Callable[[list[str]], SimpleCmdResult] = _default_cmd_runner
+    execvp_fn: Callable[[str, list[str]], Any] = os.execvp
+    grp_getgrnam: Callable[[str], Any] = grp.getgrnam
+    pwd_getpwuid: Callable[[int], Any] = pwd.getpwuid
+    getuid_fn: Callable[[], int] = os.getuid
+    getgroups_fn: Callable[[], list[int]] = os.getgroups
+    stderr: TextIO = sys.stderr
+
+
+def _notify_user(env: SplitRunEnv, title: str, body: str) -> None:
+    """Wysyla powiadomienie desktopowe (best-effort, nie rzuca bledow)."""
+    try:
+        env.cmd_runner(["notify-send", "-u", "critical", title, body])
+    except Exception:
+        pass
+
+
+def _has_active_wg_interface(sys_class_net: Path) -> bool:
+    if not sys_class_net.is_dir():
+        return False
+    for entry in sys_class_net.iterdir():
+        uevent = entry / "uevent"
+        try:
+            text = uevent.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if any(line.strip() == "DEVTYPE=wireguard" for line in text.splitlines()):
+            return True
+    return False
+
+
+def _any_profile_only_in_tunnel(profiles_dir: Path) -> bool:
+    try:
+        if not profiles_dir.is_dir():
+            return False
+        for path in profiles_dir.glob("*.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("split_mode") == "only_in_tunnel":
+                    return True
+            except (OSError, json.JSONDecodeError):
+                continue
+    except PermissionError:
+        return False
+    return False
+
+
+def _check_convenient_nft_status(env: SplitRunEnv) -> Optional[bool]:
+    """Jesli tryb wygodny dziala, zwraca stan nft_table_present; inaczej None."""
+    res = env.cmd_runner(["sudo", "-n", env.helper_path, "status", ""])
+    if res.returncode != 0:
+        return None
+    try:
+        payload = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(payload, dict) and payload.get("ok") is True:
+        data = payload.get("data")
+        if isinstance(data, dict) and "nft_table_present" in data:
+            return bool(data["nft_table_present"])
+    return None
+
+
+def _parse_cli_args(argv: list[str]) -> tuple[Optional[bool], list[str]]:
+    """Zwraca (require_vpn_override, cmd_args). Rzuca ValueError przy bledzie skladni."""
+    if "--" not in argv:
+        raise ValueError("Brak separatora '--' przed komenda.")
+    sep_idx = argv.index("--")
+    flags = argv[:sep_idx]
+    cmd_args = argv[sep_idx + 1 :]
+    if not cmd_args:
+        raise ValueError("Brak komendy do uruchomienia po '--'.")
+
+    require_flag = False
+    allow_flag = False
+    for flag in flags:
+        if flag == "--require-vpn":
+            require_flag = True
+        elif flag == "--allow-without-vpn":
+            allow_flag = True
+        else:
+            raise ValueError(f"Nieznana flaga: {flag}")
+
+    if require_flag and allow_flag:
+        raise ValueError("Flagi --require-vpn oraz --allow-without-vpn wykluczaja sie.")
+
+    if require_flag:
+        return True, cmd_args
+    if allow_flag:
+        return False, cmd_args
+    return None, cmd_args
+
+
+def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
+    """Glowna funkcja wykonawcza wg-split-run."""
+    e = env or SplitRunEnv()
+
+    try:
+        require_override, cmd_args = _parse_cli_args(argv)
+    except ValueError as exc:
+        e.stderr.write(f"Blad: {exc}\n")
+        e.stderr.write("Usage: wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]\n")
+        return 2
+
+    # 1. Sprawdzenie grupy wg-split i aktywnosci w biezacej sesji
+    try:
+        gr = e.grp_getgrnam(SPLIT_GROUP)
+    except KeyError:
+        msg = (
+            f"Brak grupy systemowej '{SPLIT_GROUP}'. "
+            f"Utworz ja: sudo groupadd -f {SPLIT_GROUP} && sudo usermod -aG {SPLIT_GROUP} $USER, "
+            "a nastepnie przeloguj sesje XFCE."
+        )
+        e.stderr.write(msg + "\n")
+        _notify_user(e, "wg-split-run: brak grupy wg-split", msg)
+        return 1
+
+    active_gids = set(e.getgroups_fn())
+    if int(gr.gr_gid) not in active_gids:
+        username = ""
+        try:
+            username = e.pwd_getpwuid(e.getuid_fn()).pw_name
+        except KeyError:
+            pass
+        if username and username in gr.gr_mem:
+            msg = (
+                f"Uzytkownik '{username}' jest w grupie '{SPLIT_GROUP}' w /etc/group, "
+                "ale grupa nie jest jeszcze aktywna w biezacej sesji. Przeloguj sesje XFCE."
+            )
+        else:
+            msg = (
+                f"Biezacy uzytkownik nie nalezy do grupy '{SPLIT_GROUP}'. "
+                f"Wykonaj: sudo usermod -aG {SPLIT_GROUP} $USER i przeloguj sesje XFCE."
+            )
+        e.stderr.write(msg + "\n")
+        _notify_user(e, "wg-split-run: wymagane przelogowanie", msg)
+        return 1
+
+    # 2. Decyzja gatingu VPN
+    if require_override is True:
+        require_vpn = True
+    elif require_override is False:
+        require_vpn = False
+    else:
+        # Domyslny fail-closed: blokuj jesli ktorykolwiek profil ma only_in_tunnel
+        require_vpn = _any_profile_only_in_tunnel(e.profiles_dir)
+
+    if require_vpn:
+        if not _has_active_wg_interface(e.sys_class_net):
+            msg = "Zablokowano start aplikacji: brak aktywnego interfejsu WireGuard VPN."
+            e.stderr.write(msg + "\n")
+            _notify_user(e, "wg-split-run: VPN nieaktywny", msg)
+            return GATING_EXIT_CODE
+
+        nft_present = _check_convenient_nft_status(e)
+        if nft_present is False:
+            msg = "Zablokowano start aplikacji: wykryto brak regul zapory nftables (table inet wg_gui)."
+            e.stderr.write(msg + "\n")
+            _notify_user(e, "wg-split-run: brak regul nftables", msg)
+            return GATING_EXIT_CODE
+
+    # 3. Uruchomienie aplikacji w grupie wg-split bez interpolacji powloki
+    sg_cmd = "exec " + shlex.join(cmd_args)
+    e.execvp_fn("sg", ["sg", SPLIT_GROUP, "-c", sg_cmd])
+    return 0
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    cli_args = sys.argv[1:] if argv is None else argv
+    return run_split_cli(cli_args, SplitRunEnv())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,356 @@
+"""Testy jednostkowe warstwy core/ oraz spojnosci krzyzowej z wg-gui-helper."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import types
+import unittest
+from pathlib import Path
+from typing import Any, Optional
+
+from core import conf_parser, desktop_gen, runner, system_probe, validator
+from tests.test_helper_unit import SAMPLE_CUSTOM_CONF, SAMPLE_PROTON_CONF, load_helper_module
+
+
+class TestCoreValidator(unittest.TestCase):
+    """Testy walidacji nazw, IPv4, MTU, keepalive, ustawien i heurystyki nazw."""
+
+    def test_profile_name_and_iface_conflict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sys_net = Path(tmp)
+            (sys_net / "eth0").mkdir()
+            (sys_net / "eth0" / "uevent").write_text("INTERFACE=eth0\n", encoding="utf-8")
+            (sys_net / "wg0").mkdir()
+            (sys_net / "wg0" / "uevent").write_text("DEVTYPE=wireguard\nINTERFACE=wg0\n", encoding="utf-8")
+
+            self.assertEqual(validator.validate_profile_name("proton-pl", sys_net), "proton-pl")
+            self.assertEqual(validator.validate_profile_name("wg0", sys_net), "wg0")
+
+            with self.assertRaises(validator.ValidationError) as ctx_c:
+                validator.validate_profile_name("eth0", sys_net)
+            self.assertEqual(ctx_c.exception.code, "CONFLICT_IFACE")
+
+            for bad in ("all", "default", "lo", "-bad", "a.b", "a" * 16):
+                with self.subTest(name=bad):
+                    with self.assertRaises(validator.ValidationError) as ctx:
+                        validator.validate_profile_name(bad, sys_net)
+                    self.assertEqual(ctx.exception.code, "INVALID_PROFILE_NAME")
+
+    def test_ipv4_mtu_keepalive_and_settings(self) -> None:
+        self.assertEqual(validator.validate_ipv4("10.2.0.1"), "10.2.0.1")
+        for bad_ip in ("10.2.0.1/24", "2001:db8::1", "999.1.1.1", ""):
+            with self.subTest(ip=bad_ip):
+                with self.assertRaises(validator.ValidationError):
+                    validator.validate_ipv4(bad_ip)
+
+        self.assertEqual(validator.validate_mtu(1420), 1420)
+        self.assertIsNone(validator.validate_mtu(None))
+        with self.assertRaises(validator.ValidationError):
+            validator.validate_mtu(1200)
+        with self.assertRaises(validator.ValidationError):
+            validator.validate_mtu(1600)
+
+        self.assertEqual(validator.validate_keepalive(25), 25)
+        with self.assertRaises(validator.ValidationError):
+            validator.validate_keepalive(-1)
+        with self.assertRaises(validator.ValidationError):
+            validator.validate_keepalive(70000)
+
+        # Custom profile blokuje split_mode != off
+        with self.assertRaises(validator.ValidationError):
+            validator.validate_profile_settings({"split_mode": "exclude"}, "custom")
+        ok_custom = validator.validate_profile_settings({"split_mode": "off"}, "custom")
+        self.assertEqual(ok_custom["split_mode"], "off")
+
+    def test_suggest_profile_name_proton_and_dedup(self) -> None:
+        self.assertEqual(validator.suggest_profile_name("wg-PL-FREE-102.conf"), "proton-pl-102")
+        self.assertEqual(validator.suggest_profile_name("pl-free-01.protonvpn.udp.conf"), "proton-pl-01")
+        self.assertEqual(
+            validator.suggest_profile_name("wg-PL-FREE-102.conf", existing_profiles={"proton-pl-102"}),
+            "proton-pl-102-2",
+        )
+        weird = validator.suggest_profile_name("!!!very_long_weird name with spaces###.conf")
+        self.assertLessEqual(len(weird), 15)
+        self.assertEqual(validator.validate_profile_name(weird, check_iface_conflict=False), weird)
+
+
+class TestCoreConfParserAndCrossConsistency(unittest.TestCase):
+    """Testy bezstratnego parsera .conf i spojnosci krzyzowej z wg-gui-helper."""
+
+    def test_lossless_quick_settings_and_preview(self) -> None:
+        parsed = conf_parser.parse_conf(SAMPLE_PROTON_CONF)
+        self.assertTrue(parsed.is_valid)
+        self.assertEqual(parsed.profile_kind, "full_tunnel")
+        self.assertEqual(parsed.tunnel_dns, "10.2.0.1")
+        self.assertTrue(parsed.has_ipv6_allowed_ips)
+        self.assertTrue(parsed.has_ipv6_address)
+
+        updated = conf_parser.apply_quick_settings(
+            SAMPLE_PROTON_CONF,
+            mtu=1380,
+            persistent_keepalive=25,
+            update_mtu=True,
+            update_keepalive=True,
+        )
+        self.assertIn("# Keep inline comment", updated)
+        self.assertIn("DNS = 10.2.0.1, 2001:db8::1", updated)
+        self.assertIn("AllowedIPs = 0.0.0.0/0, ::/0", updated)
+        self.assertIn("Address = 10.2.0.2/32, fd00::2/128", updated)
+        self.assertIn("MTU = 1380", updated)
+        self.assertIn("PersistentKeepalive = 25", updated)
+
+        preview = conf_parser.preview_managed_block("proton-pl", "only_in_tunnel")
+        self.assertIn("Table = off", preview)
+        self.assertIn("hook-up proton-pl", preview)
+
+    def test_cross_consistency_with_helper_parser(self) -> None:
+        helper_mod = load_helper_module()
+        cases = [
+            ("proton_full", SAMPLE_PROTON_CONF, True, "full_tunnel"),
+            ("custom_multi", SAMPLE_CUSTOM_CONF, True, "custom"),
+            (
+                "forbidden_postup",
+                "[Interface]\nPrivateKey = K=\nPoStUp\t= /bin/id\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0\n",
+                False,
+                None,
+            ),
+            (
+                "forbidden_saveconfig",
+                "[Interface]\nPrivateKey = K=\nSaveConfig = true\n[Peer]\nPublicKey = P=\n",
+                False,
+                None,
+            ),
+            (
+                "unclosed_managed",
+                "[Interface]\nPrivateKey = K=\n# --- BEGIN WG-GUI MANAGED ---\nPostUp = /bin/id\n[Peer]\nPublicKey = P=\n",
+                False,
+                None,
+            ),
+            (
+                "dup_interface",
+                "[Interface]\nPrivateKey = K=\n[Interface]\nAddress = 10.0.0.2/32\n",
+                False,
+                None,
+            ),
+        ]
+
+        for label, text, expected_valid, expected_kind in cases:
+            with self.subTest(case=label):
+                core_res = conf_parser.parse_conf(text)
+                self.assertEqual(core_res.is_valid, expected_valid)
+
+                if expected_valid:
+                    helper_res = helper_mod.parse_and_validate_conf(text)
+                    self.assertEqual(core_res.profile_kind, helper_res.profile_kind)
+                    self.assertEqual(core_res.profile_kind, expected_kind)
+                    self.assertEqual(core_res.tunnel_dns, helper_res.extracted_tunnel_dns)
+                else:
+                    with self.assertRaises(helper_mod.HelperError):
+                        helper_mod.parse_and_validate_conf(text)
+
+
+class TestCoreSystemProbe(unittest.TestCase):
+    """Testy bezstanowego odczytu stanu systemu i diagnostyki bez roota."""
+
+    def test_scan_interfaces_and_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sys_net = root / "sys/class/net"
+            (sys_net / "proton-pl/statistics").mkdir(parents=True)
+            (sys_net / "proton-pl/uevent").write_text("DEVTYPE=wireguard\nINTERFACE=proton-pl\n", encoding="utf-8")
+            (sys_net / "proton-pl/operstate").write_text("unknown\n", encoding="utf-8")
+            (sys_net / "proton-pl/statistics/rx_bytes").write_text("4096\n", encoding="utf-8")
+            (sys_net / "proton-pl/statistics/tx_bytes").write_text("8192\n", encoding="utf-8")
+
+            (sys_net / "enp2s0").mkdir(parents=True)
+            (sys_net / "enp2s0/uevent").write_text("INTERFACE=enp2s0\n", encoding="utf-8")
+
+            resolv = root / "resolv.conf"
+            resolv.write_text("nameserver 127.0.0.53\n", encoding="utf-8")
+
+            called_cmds: list[list[str]] = []
+
+            def fake_cmd(argv: list[str]) -> system_probe.ProbeCmdResult:
+                called_cmds.append(list(argv))
+                if argv[-1] == "version":
+                    return system_probe.ProbeCmdResult(
+                        0,
+                        json.dumps({"ok": True, "command": "version", "data": {"api_version": 99}}),
+                    )
+                if argv[:2] == ["sudo", "-n"]:
+                    return system_probe.ProbeCmdResult(
+                        0,
+                        json.dumps({"ok": True, "command": "status", "data": {"nft_table_present": True}}),
+                    )
+                return system_probe.ProbeCmdResult(0, "", "")
+
+            env = system_probe.ProbeEnv(
+                var_lib_dir=root / "var/lib/wg-gui",
+                sys_class_net=sys_net,
+                resolv_conf_path=resolv,
+                helper_path="/usr/local/libexec/wg-gui-helper",
+                policy_path=root / "missing.policy",
+                cmd_runner=fake_cmd,
+                which_fn=lambda name: None if name == "nft" else f"/usr/bin/{name}",
+                pwd_getpwuid=lambda _u: types.SimpleNamespace(pw_name="mighn", pw_gid=100),
+                grp_getgrgid=lambda _g: types.SimpleNamespace(gr_name="users"),
+                grp_getgrnam=lambda _n: types.SimpleNamespace(gr_gid=987, gr_mem=["mighn"]),
+                getuid_fn=lambda: 1000,
+                getgroups_fn=lambda: [100],  # brak 987 -> relogin_needed=True
+                proc_names_fn=lambda: {"xfce-polkit"},
+                gtk3_check_fn=lambda: True,
+            )
+
+            ifaces = system_probe.scan_wireguard_interfaces(env)
+            self.assertEqual(len(ifaces), 1)
+            self.assertEqual(ifaces[0]["name"], "proton-pl")
+            self.assertEqual(ifaces[0]["rx_bytes"], 4096)
+            self.assertEqual(ifaces[0]["tx_bytes"], 8192)
+
+            diag = system_probe.run_diagnostics(Path("/opt/wg-gui"), env)
+            self.assertEqual(diag["helper"]["status"], "version_mismatch")
+            self.assertTrue(diag["stub_dns_detected"])
+            self.assertTrue(diag["primary_group_warning"])
+            self.assertTrue(diag["wg_split"]["relogin_needed"])
+            self.assertTrue(diag["convenient_active"])
+            self.assertIn("nftables", diag["missing_packages"])
+            self.assertIn("sudo apt install -y nftables", diag["commands"]["apt_install"])
+            self.assertIn("bootstrap", diag["commands"])
+            self.assertIn("uninstall", diag["commands"])
+
+            # Nigdy nie wywolano apt ani nie sprawdzano /etc/sudoers.d/
+            self.assertFalse(any(cmd[0] == "apt" or "apt" in cmd for cmd in called_cmds))
+            self.assertTrue(any(cmd[:2] == ["sudo", "-n"] for cmd in called_cmds))
+
+
+class TestCoreRunner(unittest.TestCase):
+    """Testy routingu transportu direct / sudo -n / pkexec oraz watkow async."""
+
+    def test_sudo_fallback_to_pkexec_and_no_escalation_on_helper_error(self) -> None:
+        calls: list[tuple[list[str], Optional[str]]] = []
+
+        # 1. Fallback sudo -n (brak uprawnien, nie-JSON) -> pkexec sukces
+        def exec_fallback(argv: list[str], stdin_text: Optional[str]) -> runner.ExecResult:
+            calls.append((argv, stdin_text))
+            if argv[0] == "sudo":
+                return runner.ExecResult(1, "", "sudo: a password is required")
+            return runner.ExecResult(0, json.dumps({"ok": True, "command": "up", "data": {"profile": "p1", "active": True}}))
+
+        r1 = runner.HelperRunner(cmd_runner=exec_fallback)
+        res1 = r1.up("p1")
+        self.assertTrue(res1.ok)
+        self.assertEqual(res1.transport, "pkexec")
+        self.assertEqual([c[0][0] for c in calls], ["sudo", "pkexec"])
+
+        # 2. Brak eskalacji do pkexec gdy helper przez sudo -n zwrocil kontrolowany blad JSON
+        calls.clear()
+
+        def exec_helper_logical_err(argv: list[str], stdin_text: Optional[str]) -> runner.ExecResult:
+            calls.append((argv, stdin_text))
+            return runner.ExecResult(
+                1,
+                json.dumps({"ok": False, "command": "up", "error_code": "UNMANAGED_WG_ACTIVE", "message": "conflict"}),
+            )
+
+        r2 = runner.HelperRunner(cmd_runner=exec_helper_logical_err)
+        res2 = r2.up("p1")
+        self.assertFalse(res2.ok)
+        self.assertEqual(res2.error_code, "UNMANAGED_WG_ACTIVE")
+        self.assertEqual(res2.transport, "sudo")
+        self.assertEqual(len(calls), 1)
+
+        # 3. Brak eskalacji przy allow_pkexec=False -> AUTH_REQUIRED
+        calls.clear()
+        r3 = runner.HelperRunner(cmd_runner=exec_fallback)
+        res3 = r3.status(allow_pkexec=False)
+        self.assertFalse(res3.ok)
+        self.assertEqual(res3.error_code, "AUTH_REQUIRED")
+        self.assertEqual(len(calls), 1)
+
+    def test_pkexec_only_commands_and_cancellation_and_async(self) -> None:
+        calls: list[tuple[list[str], Optional[str]]] = []
+
+        def exec_cancel(argv: list[str], stdin_text: Optional[str]) -> runner.ExecResult:
+            calls.append((argv, stdin_text))
+            return runner.ExecResult(126, "", "Request dismissed")
+
+        r = runner.HelperRunner(cmd_runner=exec_cancel)
+        for fn in (
+            lambda: r.save("p1", {"kill_switch": True}),
+            lambda: r.delete("p1", "archive"),
+            lambda: r.restore("p1", "original"),
+            lambda: r.convenient(True),
+        ):
+            calls.clear()
+            res = fn()
+            self.assertFalse(res.ok)
+            self.assertTrue(res.cancelled)
+            self.assertEqual(res.error_code, "AUTH_CANCELLED")
+            self.assertEqual(calls[0][0][0], "pkexec")
+
+        # Test run_helper_async z dispatch_fn
+        def exec_ok(argv: list[str], stdin_text: Optional[str]) -> runner.ExecResult:
+            return runner.ExecResult(0, json.dumps({"ok": True, "command": "version", "data": {"api_version": 1}}))
+
+        r_ok = runner.HelperRunner(cmd_runner=exec_ok)
+        done_evt = threading.Event()
+        received: list[runner.RunnerResult] = []
+        dispatched: list[bool] = []
+
+        def fake_dispatch(cb: Any) -> None:
+            dispatched.append(True)
+            cb()
+
+        def on_done(res: runner.RunnerResult) -> None:
+            received.append(res)
+            done_evt.set()
+
+        t = r_ok.run_helper_async("version", on_done=on_done, dispatch_fn=fake_dispatch)
+        t.join(timeout=3.0)
+        self.assertTrue(done_evt.is_set())
+        self.assertEqual(dispatched, [True])
+        self.assertTrue(received[0].ok)
+
+
+class TestCoreDesktopGen(unittest.TestCase):
+    """Testy generatora skrotow .desktop."""
+
+    def test_build_write_list_and_remove_desktop_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            apps_dir = Path(tmp)
+
+            p1 = desktop_gen.write_desktop_entry(
+                "Firefox Private",
+                ["firefox", "https://example.com/a b"],
+                split_mode="only_in_tunnel",
+                split_run_path="/opt/wg-gui/bin/wg-split-run",
+                browser_profile="vpn-only",
+                applications_dir=apps_dir,
+            )
+            text1 = p1.read_text(encoding="utf-8")
+            self.assertIn("--require-vpn -- firefox", text1)
+            self.assertIn('"https://example.com/a b"', text1)
+            self.assertIn("-P vpn-only --no-remote", text1)
+
+            p2 = desktop_gen.write_desktop_entry(
+                "Chromium Bypass",
+                ["chromium"],
+                split_mode="exclude",
+                split_run_path="/opt/wg-gui/bin/wg-split-run",
+                browser_profile="local",
+                applications_dir=apps_dir,
+            )
+            text2 = p2.read_text(encoding="utf-8")
+            self.assertIn("--allow-without-vpn -- chromium", text2)
+            self.assertIn("--user-data-dir=", text2)
+
+            listed = desktop_gen.list_split_desktop_entries(apps_dir)
+            self.assertEqual(len(listed), 2)
+            self.assertTrue(desktop_gen.remove_desktop_entry("firefox-private", apps_dir))
+            self.assertEqual(len(desktop_gen.list_split_desktop_entries(apps_dir)), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
