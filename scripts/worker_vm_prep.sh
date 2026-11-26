@@ -19,6 +19,7 @@ OVERLAY_IMG="${VM_DIR}/overlay.qcow2"
 SEED_ISO="${VM_DIR}/seed.iso"
 USER_DATA="${VM_DIR}/user-data"
 META_DATA="${VM_DIR}/meta-data"
+VM_SSH_KEY="${VM_SSH_KEY:-${VM_DIR}/vm_id_ed25519}"
 
 RUNTIME_DIR="${RUNTIME_DIR:-/tmp/worker}"
 CONSOLE_SOCK="${RUNTIME_DIR}/wg-gui-vm.sock"
@@ -28,7 +29,7 @@ LOG_FILE="${RUNTIME_DIR}/wg-gui-vm.log"
 DEBIAN_CLOUD_URL="${DEBIAN_CLOUD_URL:-https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2}"
 WARP_PROXY="${WARP_PROXY:-socks5h://127.0.0.1:40000}"
 
-VM_USER="${VM_USER:-debian}"
+VM_USER="${VM_USER:-root}"
 VM_SSH_PORT="${VM_SSH_PORT:-2222}"
 VM_RAM_MB="${VM_RAM_MB:-2048}"
 VM_CPUS="${VM_CPUS:-2}"
@@ -76,19 +77,18 @@ is_running() {
     return 1
 }
 
-find_ssh_pubkey() {
+ensure_ssh_keypair() {
     if [[ -n "$SSH_PUBKEY" && -r "$SSH_PUBKEY" ]]; then
         echo "$SSH_PUBKEY"
         return 0
     fi
-    for candidate in "$HOME/.ssh/id_ed25519.pub" "$HOME/.ssh/id_rsa.pub" "$HOME/.ssh/authorized_keys"; do
-        if [[ -r "$candidate" ]]; then
-            echo "$candidate"
-            return 0
-        fi
-    done
-    echo "BLAD: Nie znaleziono klucza publicznego SSH. Ustaw zmienna SSH_PUBKEY=/sciezka/klucz.pub." >&2
-    exit 1
+    if [[ ! -f "$VM_SSH_KEY" || ! -f "${VM_SSH_KEY}.pub" ]]; then
+        require_cmd ssh-keygen
+        rm -f "$VM_SSH_KEY" "${VM_SSH_KEY}.pub"
+        ssh-keygen -q -t ed25519 -N "" -C "worker1-wg-gui-vm" -f "$VM_SSH_KEY"
+        chmod 600 "$VM_SSH_KEY"
+    fi
+    echo "${VM_SSH_KEY}.pub"
 }
 
 create_overlay() {
@@ -129,15 +129,21 @@ cmd_init() {
     fi
 
     local pubkey_file pubkey_line
-    pubkey_file="$(find_ssh_pubkey)"
+    pubkey_file="$(ensure_ssh_keypair)"
     pubkey_line="$(head -n 1 "$pubkey_file")"
 
     cat > "$USER_DATA" <<EOF
 #cloud-config
 hostname: wg-gui-deb13
 manage_etc_hosts: true
+disable_root: false
+ssh_authorized_keys:
+  - ${pubkey_line}
 users:
-  - name: ${VM_USER}
+  - name: root
+    ssh_authorized_keys:
+      - ${pubkey_line}
+  - name: debian
     groups: sudo
     shell: /bin/bash
     sudo: ["ALL=(ALL) NOPASSWD:ALL"]
@@ -239,11 +245,16 @@ cmd_stop() {
 
 cmd_ssh() {
     require_cmd ssh
-    exec ssh \
-        -o StrictHostKeyChecking=no \
-        -o UserKnownHostsFile=/dev/null \
-        -p "$VM_SSH_PORT" \
-        "${VM_USER}@127.0.0.1" "$@"
+    local -a ssh_opts=(
+        -o StrictHostKeyChecking=no
+        -o UserKnownHostsFile=/dev/null
+        -o LogLevel=ERROR
+        -p "$VM_SSH_PORT"
+    )
+    if [[ -r "$VM_SSH_KEY" ]]; then
+        ssh_opts+=(-i "$VM_SSH_KEY")
+    fi
+    exec ssh "${ssh_opts[@]}" "${VM_USER}@127.0.0.1" "$@"
 }
 
 cmd_console() {

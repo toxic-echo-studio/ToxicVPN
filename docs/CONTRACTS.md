@@ -19,6 +19,7 @@ SPLIT_ROUTE_TABLE = 51825
 
 PROFILE_NAME_REGEX = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}$"
 IFACE_NAME_REGEX = r"^[a-zA-Z0-9_.-]{1,15}$"
+SOURCE_FILENAME_REGEX = r"^[a-zA-Z0-9_.-]+\.conf$"
 
 FORBIDDEN_PROFILE_NAMES = (
     "all",
@@ -71,8 +72,8 @@ Przykłady:
 - `wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1`
 - `wg-gui:v1:profile=proton-pl:mode=switching:ks=1:lan_block=0:ipv6_block=1`
 
-### 2.2. Lokalizacja komentarza w `nftables`
-- **Położenie rekomendowane (domyślne):** bezpośrednio na obiekcie tabeli `table inet wg_gui`:
+### 2.2. Lokalizacja komentarza w `nftables` (zamrożona po Etapie 0)
+- **Położenie jedyne i obowiązkowe:** bezpośrednio na obiekcie tabeli `table inet wg_gui` (zweryfikowane empirycznie na Debian 13 / `nftables v1.1.3` w `docs/STAGE0_REPORT.md`):
   ```nft
   table inet wg_gui {
       comment "wg-gui:v1:profile=proton-pl:mode=exclude:ks=1:lan_block=0:ipv6_block=1"
@@ -80,7 +81,6 @@ Przykłady:
   }
   ```
 - Parser komendy `status` odczytuje obiekt `table` z wyniku `nft -j list table inet wg_gui` i parsuje pole `table.comment`.
-- **Fallback (zależny od wyniku Etapu 0):** jeśli test `scripts/stage0_probe.sh` na docelowym Debian 13 wykaże brak wsparcia dla komentarza na obiekcie `table` (lub brak pola `comment` w wyjściu `nft -j`), komentarz zostanie przeniesiony na pierwszą regułę `oifname "lo" accept` w łańcuchu `filter_out`, a parser `status` odczyta go z tej reguły.
 
 ---
 
@@ -246,8 +246,8 @@ Każda podkomenda `wg-gui-helper` wypisuje na `stdout` pojedynczy obiekt JSON (k
 | 6 | `reapply <profil>` (1 arg.) | brak | `{"profile": str, "reapplied": true}` |
 | 7 | `hook-up <profil>` (1 arg.) | brak | `{"profile": str, "wan_dev": str, "split_mode": str, "nft_loaded": true}` |
 | 8 | `hook-down <profil>` (1 arg.) | brak | `{"profile": str, "switching": bool, "nft_removed": bool, "warnings": [str]}` |
-| 9 | `save <profil>` (1 arg.) | JSON z ustawieniami profilu (pola jak w `profiles/<profil>.json` bez `schema_version`/`updated_at`) | `{"profile": str, "step_id": int, "backup_file": str \| null, "profile_json": dict}` |
-| 10 | `adopt scan` (1 arg.) lub `adopt import <profil>` (2 arg.) | `scan`: brak; `import`: JSON `{"source_path": str \| null, "raw_conf": str \| null, "original_filename": str \| null, "settings": dict \| null}` | `scan`: `{"unmanaged_files": [{"name": str, "valid_name": bool, "profile_kind": str, "has_forbidden": bool}]}`; `import`: `{"profile": str, "profile_kind": str, "step_id": int, "backup_file": str}` |
+| 9 | `save <profil>` (1 arg.) | JSON z ustawieniami profilu (`settings` jak w `profiles/<profil>.json` bez `schema_version`/`updated_at`); przy imporcie nowego pliku z katalogu użytkownika dodatkowo `"is_import": true`, `"conf_text": str` oraz opcjonalnie `"original_filename": str \| null` | `{"profile": str, "step_id": int, "backup_file": str \| null, "profile_json": dict}` |
+| 10 | `adopt scan` (1 arg.) lub `adopt import <profil>` (2 arg.) | `scan`: brak; `import`: JSON `{"source_filename": str, "settings": dict \| null}` (wyłącznie sama nazwa pliku w `/etc/wireguard/`, bez `/` ani `..`, walidowana przez `SOURCE_FILENAME_REGEX`, otwierana przez `O_RDONLY \| O_NOFOLLOW` + `fstat`) | `scan`: `{"unmanaged_files": [{"name": str, "valid_name": bool, "profile_kind": str, "has_forbidden": bool}]}`; `import`: `{"profile": str, "profile_kind": str, "step_id": int, "backup_file": str}` |
 | 11 | `delete <profil>` (1 arg.) | brak | `{"profile": str, "archived_to": str, "step_id": int}` |
 | 12 | `restore <profil> original` (2 arg.) lub `restore <profil> back <N>` (3 arg.) lub `restore <profil> step <STEP_ID>` (3 arg.) | brak | `{"profile": str, "restored_from": str, "step_id": int}` |
 | 13 | `autostart on <profil>` (2 arg.) lub `autostart off` (1 arg.) | brak | `{"enabled": bool, "profile": str \| null}` |

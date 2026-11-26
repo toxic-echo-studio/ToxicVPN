@@ -90,8 +90,10 @@ else
     record_result "WARN" "resolvconf_bin" "brak resolvconf w PATH (wg-quick moze wymagac openresolv lub systemd-resolved)"
 fi
 
-RESOLVED_STATE="$(systemctl is-active systemd-resolved 2>/dev/null || echo 'inactive')"
-NM_STATE="$(systemctl is-active NetworkManager 2>/dev/null || echo 'inactive')"
+RESOLVED_STATE="$(systemctl is-active systemd-resolved 2>/dev/null || true)"
+RESOLVED_STATE="${RESOLVED_STATE:-inactive}"
+NM_STATE="$(systemctl is-active NetworkManager 2>/dev/null || true)"
+NM_STATE="${NM_STATE:-inactive}"
 record_result "PASS" "network_services" "systemd-resolved=${RESOLVED_STATE}; NetworkManager=${NM_STATE}"
 
 for pkg in python3-gi gir1.2-gtk-3.0; do

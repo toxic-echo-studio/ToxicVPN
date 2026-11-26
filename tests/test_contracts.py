@@ -29,6 +29,7 @@ class TestIteration1Structure(unittest.TestCase):
         ".gitignore",
         "docs/SPEC_v5.1.md",
         "docs/CONTRACTS.md",
+        "docs/STAGE0_REPORT.md",
         "core/__init__.py",
         "ui/__init__.py",
         "tests/__init__.py",
@@ -155,11 +156,14 @@ class TestDocsAndContractsConsistency(unittest.TestCase):
     def test_regex_constants_compile_and_validate(self) -> None:
         profile_match = re.search(r'PROFILE_NAME_REGEX\s*=\s*r"([^"]+)"', self.contracts_text)
         iface_match = re.search(r'IFACE_NAME_REGEX\s*=\s*r"([^"]+)"', self.contracts_text)
+        source_match = re.search(r'SOURCE_FILENAME_REGEX\s*=\s*r"([^"]+)"', self.contracts_text)
         self.assertIsNotNone(profile_match)
         self.assertIsNotNone(iface_match)
+        self.assertIsNotNone(source_match)
 
         profile_re = re.compile(profile_match.group(1))
         iface_re = re.compile(iface_match.group(1))
+        source_re = re.compile(source_match.group(1))
 
         self.assertIsNotNone(profile_re.match("proton-pl"))
         self.assertIsNotNone(profile_re.match("wg0"))
@@ -170,6 +174,20 @@ class TestDocsAndContractsConsistency(unittest.TestCase):
         self.assertIsNotNone(iface_re.match("enp2s0"))
         self.assertIsNotNone(iface_re.match("eth0.100"))
         self.assertIsNone(iface_re.match("a" * 16))
+
+        self.assertIsNotNone(source_re.match("pl-free-01.protonvpn.udp.conf"))
+        self.assertIsNone(source_re.match("../secret.conf"))
+        self.assertIsNone(source_re.match("/etc/wireguard/wg0.conf"))
+        self.assertIsNone(source_re.match("wg0.txt"))
+
+    def test_adopt_and_save_import_contract_frozen(self) -> None:
+        self.assertIn("source_filename", self.contracts_text)
+        self.assertNotIn("source_path", self.contracts_text)
+        self.assertNotIn("raw_conf", self.contracts_text)
+        self.assertIn('"is_import": true', self.contracts_text)
+        self.assertIn('"conf_text": str', self.contracts_text)
+        self.assertIn("Położenie jedyne i obowiązkowe:", self.contracts_text)
+        self.assertNotIn("Fallback (zależny od wyniku Etapu 0)", self.contracts_text)
 
     def test_json_examples_in_contracts_are_valid_and_complete(self) -> None:
         json_blocks = re.findall(r"```json\n(.*?)\n```", self.contracts_text, flags=re.DOTALL)
