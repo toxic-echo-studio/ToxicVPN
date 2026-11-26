@@ -250,6 +250,10 @@ Awaryjny 1-liner bez helpera:
   sudo ip -4 route flush table 51825 2>/dev/null || true
 
 Pelna deinstalacja:
+  # Uwaga: jesli wlaczyles autostart profilu w GUI, wylacz go przed usunieciem
+  # (lub wylacz ponizsza petla / przez: sudo systemctl disable --now wg-quick@<profil>),
+  # aby systemd nie probowal po restarcie wywolywac usunietego wg-gui-helper.
+  for u in /etc/systemd/system/multi-user.target.wants/wg-quick@*.service; do [ -e "$u" ] && sudo systemctl disable --now "$(basename "$u")" 2>/dev/null || true; done
   sudo /usr/local/libexec/wg-gui-helper emergency-reset 2>/dev/null || true
   sudo rm -f /usr/local/libexec/wg-gui-helper \
     /usr/share/polkit-1/actions/org.wggui.helper.policy \

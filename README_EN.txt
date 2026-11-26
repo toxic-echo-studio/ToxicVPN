@@ -248,6 +248,10 @@ Emergency 1-liner without helper:
   sudo ip -4 route flush table 51825 2>/dev/null || true
 
 Full uninstall:
+  # Note: if you enabled profile autostart in the GUI, disable it before uninstalling
+  # (or run the loop below / sudo systemctl disable --now wg-quick@<profile>)
+  # so systemd will not try to invoke the removed wg-gui-helper on reboot.
+  for u in /etc/systemd/system/multi-user.target.wants/wg-quick@*.service; do [ -e "$u" ] && sudo systemctl disable --now "$(basename "$u")" 2>/dev/null || true; done
   sudo /usr/local/libexec/wg-gui-helper emergency-reset 2>/dev/null || true
   sudo rm -f /usr/local/libexec/wg-gui-helper \
     /usr/share/polkit-1/actions/org.wggui.helper.policy \

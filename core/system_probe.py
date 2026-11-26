@@ -402,6 +402,7 @@ def run_diagnostics(
             "sudo ip -4 route flush table 51825 2>/dev/null || true"
         ),
         "uninstall": (
+            'for u in /etc/systemd/system/multi-user.target.wants/wg-quick@*.service; do [ -e "$u" ] && sudo systemctl disable --now "$(basename "$u")" 2>/dev/null || true; done\n'
             f"sudo {e.helper_path} emergency-reset 2>/dev/null || true\n"
             f"sudo rm -f {e.helper_path} {e.policy_path} /etc/sudoers.d/wg-gui\n"
             "sudo rm -rf /var/lib/wg-gui /run/wg-gui\n"

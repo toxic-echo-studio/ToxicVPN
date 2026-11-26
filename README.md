@@ -87,8 +87,11 @@ sudo ip -4 route flush table 51825 2>/dev/null || true
 
 ## 6. Pełna deinstalacja
 
+> **Uwaga przed usunięciem:** jeśli miałeś włączony autostart profilu (`wg-quick@<profil>.service`), wyłącz go najpierw w GUI (albo użyj pętli poniżej / `sudo systemctl disable --now wg-quick@<profil>`, jeśli masz na hoście też inne niezarządzane profile). W przeciwnym razie `systemd` po restarcie spróbuje uruchomić profil z hakiem `hook-up` wskazującym na usunięty `wg-gui-helper`.
+
 ```bash
-# 1. Zatrzymanie tuneli i usuniecie regul oraz trybu wygodnego
+# 1. Wyłączenie autostartu wg-quick@*, zatrzymanie tuneli i usunięcie reguł
+for u in /etc/systemd/system/multi-user.target.wants/wg-quick@*.service; do [ -e "$u" ] && sudo systemctl disable --now "$(basename "$u")" 2>/dev/null || true; done
 sudo /usr/local/libexec/wg-gui-helper emergency-reset 2>/dev/null || true
 sudo rm -f /usr/local/libexec/wg-gui-helper \
   /usr/share/polkit-1/actions/org.wggui.helper.policy \
