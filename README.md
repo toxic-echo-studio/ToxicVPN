@@ -96,7 +96,10 @@ sudo rm -f /usr/local/libexec/wg-gui-helper \
 sudo rm -rf /var/lib/wg-gui /run/wg-gui
 sudo groupdel wg-split 2>/dev/null || true
 
-# 2. Oryginalne pliki sprzed adopcji/importu znajduja sie w /etc/wireguard/*.conf.VPNbak0
+# 2. Opcjonalne usunięcie skrótów aplikacji użytkownika (Menu XFCE i Pulpit)
+rm -f ~/.local/share/applications/wg-gui.desktop "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/wg-gui.desktop"
+
+# 3. Oryginalne pliki sprzed adopcji/importu znajdują się w /etc/wireguard/*.conf.VPNbak0
 ```
 
 ---

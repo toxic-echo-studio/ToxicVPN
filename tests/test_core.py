@@ -352,6 +352,87 @@ class TestCoreDesktopGen(unittest.TestCase):
             self.assertTrue(desktop_gen.remove_desktop_entry("firefox-private", apps_dir))
             self.assertEqual(len(desktop_gen.list_split_desktop_entries(apps_dir)), 1)
 
+    def test_app_shortcuts_resolve_install_and_remove(self) -> None:
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            home.mkdir()
+            pulpit = home / "Pulpit"
+            pulpit.mkdir()
+            (home / ".config").mkdir()
+            (home / ".config" / "user-dirs.dirs").write_text(
+                'XDG_DESKTOP_DIR="$HOME/Pulpit"\n',
+                encoding="utf-8",
+            )
+
+            # 1. resolve_desktop_dir przez mock xdg-user-dir
+            resolved_xdg = desktop_gen.resolve_desktop_dir(
+                home_dir=home,
+                cmd_runner=lambda argv: (0, f"{pulpit}\n", "") if argv == ["xdg-user-dir", "DESKTOP"] else (1, "", ""),
+            )
+            self.assertEqual(resolved_xdg, pulpit)
+
+            # 2. resolve_desktop_dir fallback na user-dirs.dirs
+            resolved_ud = desktop_gen.resolve_desktop_dir(
+                home_dir=home,
+                cmd_runner=lambda _argv: (127, "", "missing"),
+            )
+            self.assertEqual(resolved_ud, pulpit)
+
+            # 3. build_app_desktop_entry z escapowaniem spacji
+            app_dir = root / "my apps" / "wg-gui"
+            entry_text = desktop_gen.build_app_desktop_entry(app_dir)
+            self.assertIn(f'Exec=/usr/bin/python3 "{app_dir / "wg-gui.py"}"', entry_text)
+            self.assertIn(f"Icon={app_dir / 'assets' / 'wg-gui.svg'}", entry_text)
+            self.assertIn("Categories=Network;System;Security;", entry_text)
+            self.assertIn("StartupWMClass=wg-gui.py", entry_text)
+
+            # 4. Instalacja, status i usuwanie Menu XFCE + Pulpit
+            calls: list[list[str]] = []
+
+            def fake_run(argv: list[str]) -> tuple[int, str, str]:
+                calls.append(list(argv))
+                if argv == ["xdg-user-dir", "DESKTOP"]:
+                    return 0, str(pulpit), ""
+                return 0, "", ""
+
+            st0 = desktop_gen.get_app_shortcut_status(home_dir=home, cmd_runner=fake_run)
+            self.assertFalse(st0["menu_installed"])
+            self.assertFalse(st0["desktop_installed"])
+
+            menu_path = desktop_gen.install_app_menu_shortcut(app_dir, home_dir=home, cmd_runner=fake_run)
+            self.assertEqual(menu_path.stat().st_mode & 0o777, 0o644)
+
+            desk_path = desktop_gen.install_app_desktop_shortcut(app_dir, home_dir=home, cmd_runner=fake_run)
+            self.assertEqual(desk_path.stat().st_mode & 0o777, 0o755)
+
+            expected_sha = hashlib.sha256(desk_path.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
+            self.assertIn(
+                ["gio", "set", str(desk_path), "metadata::xfce-exe-checksum", expected_sha],
+                calls,
+            )
+
+            st1 = desktop_gen.get_app_shortcut_status(home_dir=home, cmd_runner=fake_run)
+            self.assertTrue(st1["menu_installed"])
+            self.assertTrue(st1["desktop_installed"])
+
+            self.assertTrue(desktop_gen.remove_app_menu_shortcut(home_dir=home, cmd_runner=fake_run))
+            self.assertTrue(desktop_gen.remove_app_desktop_shortcut(home_dir=home, cmd_runner=fake_run))
+
+            st2 = desktop_gen.get_app_shortcut_status(home_dir=home, cmd_runner=fake_run)
+            self.assertFalse(st2["menu_installed"])
+            self.assertFalse(st2["desktop_installed"])
+
+            # 5. Brak katalogu pulpitu rzuca FileNotFoundError
+            with self.assertRaises(FileNotFoundError):
+                desktop_gen.install_app_desktop_shortcut(
+                    app_dir,
+                    desktop_dir=root / "nonexistent-desktop",
+                    cmd_runner=fake_run,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

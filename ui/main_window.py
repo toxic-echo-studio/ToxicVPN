@@ -12,7 +12,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import GLib, Gtk
 
-from core import system_probe
+from core import desktop_gen, system_probe
 from core.runner import HelperRunner, RunnerResult
 from ui.diagnostics_view import DiagnosticsView
 from ui.helpers import (
@@ -103,6 +103,41 @@ class MainWindow(Gtk.ApplicationWindow):
         self.spinner = Gtk.Spinner()
         row1.pack_start(self.spinner, False, False, 0)
 
+        self.btn_menu = Gtk.MenuButton(label="Menu ▾")
+        self.btn_menu.set_tooltip_text("Skróty aplikacji (Menu XFCE / Pulpit)")
+        self.btn_menu.get_style_context().add_class("btn-subtle")
+        self._menu_popover = Gtk.Popover()
+        pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pop_box.set_margin_start(10)
+        pop_box.set_margin_end(10)
+        pop_box.set_margin_top(10)
+        pop_box.set_margin_bottom(10)
+
+        self._menu_status_lbl = Gtk.Label(label="Menu XFCE: sprawdzanie...")
+        self._menu_status_lbl.set_xalign(0.0)
+        self._menu_status_lbl.get_style_context().add_class("dim-label")
+        pop_box.pack_start(self._menu_status_lbl, False, False, 0)
+
+        self._btn_menu_shortcut = Gtk.Button(label="Dodaj do menu XFCE")
+        self._btn_menu_shortcut.get_style_context().add_class("btn-subtle")
+        self._btn_menu_shortcut.connect("clicked", lambda _b: self._on_toggle_menu_shortcut())
+        pop_box.pack_start(self._btn_menu_shortcut, False, False, 0)
+
+        self._desktop_status_lbl = Gtk.Label(label="Pulpit: sprawdzanie...")
+        self._desktop_status_lbl.set_xalign(0.0)
+        self._desktop_status_lbl.get_style_context().add_class("dim-label")
+        pop_box.pack_start(self._desktop_status_lbl, False, False, 4)
+
+        self._btn_desktop_shortcut = Gtk.Button(label="Dodaj ikonę na pulpit")
+        self._btn_desktop_shortcut.get_style_context().add_class("btn-subtle")
+        self._btn_desktop_shortcut.connect("clicked", lambda _b: self._on_toggle_desktop_shortcut())
+        pop_box.pack_start(self._btn_desktop_shortcut, False, False, 0)
+
+        pop_box.show_all()
+        self._menu_popover.add(pop_box)
+        self.btn_menu.set_popover(self._menu_popover)
+        row1.pack_end(self.btn_menu, False, False, 0)
+
         self.btn_check_root = Gtk.Button(label="Sprawdź status (root)")
         self.btn_check_root.get_style_context().add_class("btn-subtle")
         self.btn_check_root.connect("clicked", lambda _b: self._on_check_status_root())
@@ -176,6 +211,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.runner,
             on_state_changed=lambda: self._reload_all(self._selected_profile()),
             on_notify=self._set_notice,
+            on_shortcuts_changed=self.refresh_shortcut_menu,
         )
 
         self.notebook.append_page(self.settings_view, Gtk.Label(label="Ustawienia profilu"))
@@ -185,9 +221,54 @@ class MainWindow(Gtk.ApplicationWindow):
         outer.pack_start(self.notebook, True, True, 0)
 
         self.connect("destroy", self._on_destroy)
+        self.refresh_shortcut_menu()
         self._check_helper_and_init()
         self._poll_timer_id = GLib.timeout_add_seconds(2, self._on_poll_tick)
         self.show_all()
+
+    def refresh_shortcut_menu(self) -> None:
+        st = desktop_gen.get_app_shortcut_status()
+        if st["menu_installed"]:
+            self._menu_status_lbl.set_text("Menu XFCE: zainstalowany")
+            self._btn_menu_shortcut.set_label("Usuń z menu XFCE")
+        else:
+            self._menu_status_lbl.set_text("Menu XFCE: brak skrótu")
+            self._btn_menu_shortcut.set_label("Dodaj do menu XFCE")
+
+        if st["desktop_installed"]:
+            self._desktop_status_lbl.set_text("Pulpit: ikona zainstalowana")
+            self._btn_desktop_shortcut.set_label("Usuń ikonę z pulpitu")
+        else:
+            self._desktop_status_lbl.set_text("Pulpit: brak ikony")
+            self._btn_desktop_shortcut.set_label("Dodaj ikonę na pulpit")
+
+    def _on_toggle_menu_shortcut(self) -> None:
+        st = desktop_gen.get_app_shortcut_status()
+        try:
+            if st["menu_installed"]:
+                desktop_gen.remove_app_menu_shortcut()
+                self._set_notice(f"Usunięto skrót z menu XFCE: {st['menu_path']}")
+            else:
+                path = desktop_gen.install_app_menu_shortcut(self.app_dir)
+                self._set_notice(f"Dodano skrót do menu XFCE: {path}")
+        except OSError as exc:
+            self._set_notice(f"Błąd obsługi skrótu menu XFCE: {exc}")
+        self.refresh_shortcut_menu()
+        self.diag_view.refresh_shortcuts()
+
+    def _on_toggle_desktop_shortcut(self) -> None:
+        st = desktop_gen.get_app_shortcut_status()
+        try:
+            if st["desktop_installed"]:
+                desktop_gen.remove_app_desktop_shortcut()
+                self._set_notice(f"Usunięto ikonę z pulpitu: {st['desktop_path']}")
+            else:
+                path = desktop_gen.install_app_desktop_shortcut(self.app_dir)
+                self._set_notice(f"Dodano ikonę na pulpit: {path}")
+        except OSError as exc:
+            self._set_notice(f"Błąd obsługi ikony pulpitu: {exc}")
+        self.refresh_shortcut_menu()
+        self.diag_view.refresh_shortcuts()
 
     def _on_destroy(self, _widget: Gtk.Widget) -> None:
         if self._poll_timer_id is not None:

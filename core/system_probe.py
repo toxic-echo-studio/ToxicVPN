@@ -380,6 +380,7 @@ def run_diagnostics(
             f"sudo rm -f {e.helper_path} {e.policy_path} /etc/sudoers.d/wg-gui\n"
             "sudo rm -rf /var/lib/wg-gui /run/wg-gui\n"
             "sudo groupdel wg-split 2>/dev/null || true\n"
+            'rm -f ~/.local/share/applications/wg-gui.desktop "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/wg-gui.desktop"\n'
             "# Oryginalne konfiguracje sprzed zarzadzania znajduja sie w /etc/wireguard/*.conf.VPNbak0"
         ),
     }

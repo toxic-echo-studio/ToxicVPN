@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 import gi
 
@@ -12,7 +12,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-from core import system_probe
+from core import desktop_gen, system_probe
 from core.runner import HelperRunner, RunnerResult
 
 
@@ -26,6 +26,7 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         runner: HelperRunner,
         on_state_changed: Callable[[], None],
         on_notify: Callable[[str], None],
+        on_shortcuts_changed: Optional[Callable[[], None]] = None,
     ) -> None:
         super().__init__()
         self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -35,6 +36,7 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         self.runner = runner
         self.on_state_changed = on_state_changed
         self.on_notify = on_notify
+        self.on_shortcuts_changed = on_shortcuts_changed
         self._convenient_active = False
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -71,6 +73,40 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         self.checks_box.get_style_context().add_class("panel-card")
         root.pack_start(self.checks_box, False, False, 0)
 
+        # Karta skrotow aplikacji (Menu XFCE i Pulpit)
+        shortcuts_title = Gtk.Label(label="Skróty aplikacji (Menu XFCE i Pulpit)")
+        shortcuts_title.set_xalign(0.0)
+        shortcuts_title.get_style_context().add_class("section-title")
+        root.pack_start(shortcuts_title, False, False, 0)
+
+        sc_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sc_card.get_style_context().add_class("panel-card")
+
+        menu_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.menu_sc_lbl = Gtk.Label(label="Menu XFCE: sprawdzanie...")
+        self.menu_sc_lbl.set_xalign(0.0)
+        self.menu_sc_lbl.set_line_wrap(True)
+        menu_row.pack_start(self.menu_sc_lbl, True, True, 0)
+        self.btn_menu_sc = Gtk.Button(label="Dodaj do menu XFCE")
+        self.btn_menu_sc.get_style_context().add_class("btn-subtle")
+        self.btn_menu_sc.connect("clicked", lambda _b: self._on_toggle_menu_shortcut())
+        menu_row.pack_end(self.btn_menu_sc, False, False, 0)
+        sc_card.pack_start(menu_row, False, False, 0)
+
+        desk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.desk_sc_lbl = Gtk.Label(label="Pulpit: sprawdzanie...")
+        self.desk_sc_lbl.set_xalign(0.0)
+        self.desk_sc_lbl.set_line_wrap(True)
+        desk_row.pack_start(self.desk_sc_lbl, True, True, 0)
+        self.btn_desk_sc = Gtk.Button(label="Dodaj ikonę na pulpit")
+        self.btn_desk_sc.get_style_context().add_class("btn-subtle")
+        self.btn_desk_sc.connect("clicked", lambda _b: self._on_toggle_desktop_shortcut())
+        desk_row.pack_end(self.btn_desk_sc, False, False, 0)
+        sc_card.pack_start(desk_row, False, False, 0)
+
+        root.pack_start(sc_card, False, False, 0)
+        self.refresh_shortcuts()
+
         # Bloki komend do skopiowania
         cmds_title = Gtk.Label(label="Gotowe polecenia administratora (tylko do skopiowania)")
         cmds_title.set_xalign(0.0)
@@ -81,6 +117,52 @@ class DiagnosticsView(Gtk.ScrolledWindow):
         root.pack_start(self.commands_box, False, False, 0)
 
         self.refresh_async()
+
+    def refresh_shortcuts(self) -> None:
+        st = desktop_gen.get_app_shortcut_status()
+        if st["menu_installed"]:
+            self.menu_sc_lbl.set_text(f"Menu XFCE: zainstalowany ({st['menu_path']})")
+            self.btn_menu_sc.set_label("Usuń z menu XFCE")
+        else:
+            self.menu_sc_lbl.set_text(f"Menu XFCE: brak ({st['menu_path']})")
+            self.btn_menu_sc.set_label("Dodaj do menu XFCE")
+
+        if st["desktop_installed"]:
+            self.desk_sc_lbl.set_text(f"Pulpit: ikona zainstalowana ({st['desktop_path']})")
+            self.btn_desk_sc.set_label("Usuń ikonę z pulpitu")
+        else:
+            self.desk_sc_lbl.set_text(f"Pulpit: brak ikony ({st['desktop_path']})")
+            self.btn_desk_sc.set_label("Dodaj ikonę na pulpit")
+
+    def _on_toggle_menu_shortcut(self) -> None:
+        st = desktop_gen.get_app_shortcut_status()
+        try:
+            if st["menu_installed"]:
+                desktop_gen.remove_app_menu_shortcut()
+                self.on_notify(f"Usunięto skrót z menu XFCE: {st['menu_path']}")
+            else:
+                path = desktop_gen.install_app_menu_shortcut(self.app_dir)
+                self.on_notify(f"Dodano skrót do menu XFCE: {path}")
+        except OSError as exc:
+            self.on_notify(f"Błąd obsługi skrótu menu XFCE: {exc}")
+        self.refresh_shortcuts()
+        if self.on_shortcuts_changed is not None:
+            self.on_shortcuts_changed()
+
+    def _on_toggle_desktop_shortcut(self) -> None:
+        st = desktop_gen.get_app_shortcut_status()
+        try:
+            if st["desktop_installed"]:
+                desktop_gen.remove_app_desktop_shortcut()
+                self.on_notify(f"Usunięto ikonę z pulpitu: {st['desktop_path']}")
+            else:
+                path = desktop_gen.install_app_desktop_shortcut(self.app_dir)
+                self.on_notify(f"Dodano ikonę na pulpit: {path}")
+        except OSError as exc:
+            self.on_notify(f"Błąd obsługi ikony pulpitu: {exc}")
+        self.refresh_shortcuts()
+        if self.on_shortcuts_changed is not None:
+            self.on_shortcuts_changed()
 
     def refresh_async(self) -> None:
         self.btn_refresh.set_sensitive(False)

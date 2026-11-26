@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+import subprocess
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Optional
 
 from core.constants import VALID_SPLIT_MODES
 
@@ -169,6 +171,189 @@ def remove_desktop_entry(slug: str, applications_dir: Path = DEFAULT_APPLICATION
     """Usuwa skrot wg-split-<slug>.desktop. Zwraca True jesli plik istnial."""
     safe_slug = make_slug(slug)
     target = applications_dir / f"{DESKTOP_PREFIX}{safe_slug}.desktop"
+    if target.is_file():
+        target.unlink()
+        return True
+    return False
+
+
+# ==============================================================================
+# Skroty samej aplikacji wg-gui (Menu XFCE + Pulpit)
+# ==============================================================================
+APP_DESKTOP_FILENAME = "wg-gui.desktop"
+
+
+def _default_cmd_runner(argv: list[str]) -> tuple[int, str, str]:
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, shell=False, check=False)
+        return proc.returncode, proc.stdout, proc.stderr
+    except OSError as exc:
+        return 127, "", str(exc)
+
+
+def resolve_desktop_dir(
+    home_dir: Optional[Path] = None,
+    cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
+) -> Path:
+    """Wykrywa rzeczywisty katalog pulpitu uzytkownika (xdg-user-dir -> user-dirs.dirs -> Pulpit/Desktop)."""
+    home = home_dir or Path.home()
+    run = cmd_runner or _default_cmd_runner
+
+    rc, out, _ = run(["xdg-user-dir", "DESKTOP"])
+    if rc == 0:
+        cand_str = out.strip()
+        if cand_str:
+            cand = Path(cand_str)
+            if cand != home:
+                return cand
+
+    user_dirs = home / ".config" / "user-dirs.dirs"
+    if user_dirs.is_file():
+        try:
+            for line in user_dirs.read_text(encoding="utf-8", errors="replace").splitlines():
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if stripped.startswith("XDG_DESKTOP_DIR="):
+                    val = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                    val = val.replace("$HOME", str(home))
+                    if val:
+                        cand = Path(val)
+                        if cand != home:
+                            return cand
+        except OSError:
+            pass
+
+    pulpit = home / "Pulpit"
+    if pulpit.is_dir():
+        return pulpit
+    return home / "Desktop"
+
+
+def build_app_desktop_entry(app_dir: Path, python_bin: str = "/usr/bin/python3") -> str:
+    """Generuje poprawny plik .desktop dla aplikacji wg-gui."""
+    entry_script = str(app_dir / "wg-gui.py")
+    icon_path = str(app_dir / "assets" / "wg-gui.svg")
+    exec_line = f"{escape_desktop_exec_arg(python_bin)} {escape_desktop_exec_arg(entry_script)}"
+    return "\n".join(
+        [
+            "[Desktop Entry]",
+            "Type=Application",
+            "Version=1.0",
+            "Name=wg-gui",
+            "GenericName=Menedżer WireGuard",
+            "Comment=Bezstanowy konfigurator i monitor WireGuard dla XFCE",
+            f"Exec={exec_line}",
+            f"Icon={icon_path}",
+            "Terminal=false",
+            "Categories=Network;System;Security;",
+            "StartupNotify=true",
+            "StartupWMClass=wg-gui.py",
+            "",
+        ]
+    )
+
+
+def get_app_shortcut_status(
+    *,
+    home_dir: Optional[Path] = None,
+    applications_dir: Optional[Path] = None,
+    desktop_dir: Optional[Path] = None,
+    cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
+) -> dict[str, Any]:
+    """Zwraca stan instalacji skrotow wg-gui w Menu XFCE i na Pulpicie."""
+    home = home_dir or Path.home()
+    apps_dir = applications_dir or (home / ".local" / "share" / "applications")
+    desk_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=cmd_runner)
+
+    menu_path = apps_dir / APP_DESKTOP_FILENAME
+    desk_path = desk_dir / APP_DESKTOP_FILENAME
+    return {
+        "menu_installed": menu_path.is_file(),
+        "menu_path": str(menu_path),
+        "desktop_installed": desk_path.is_file(),
+        "desktop_path": str(desk_path),
+    }
+
+
+def install_app_menu_shortcut(
+    app_dir: Path,
+    *,
+    python_bin: str = "/usr/bin/python3",
+    home_dir: Optional[Path] = None,
+    applications_dir: Optional[Path] = None,
+    cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
+) -> Path:
+    """Tworzy ~/.local/share/applications/wg-gui.desktop (0644) i odswieza baze menu."""
+    home = home_dir or Path.home()
+    apps_dir = applications_dir or (home / ".local" / "share" / "applications")
+    run = cmd_runner or _default_cmd_runner
+
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    target = apps_dir / APP_DESKTOP_FILENAME
+    target.write_text(build_app_desktop_entry(app_dir, python_bin=python_bin), encoding="utf-8")
+    os.chmod(target, 0o644)
+    run(["update-desktop-database", str(apps_dir)])
+    return target
+
+
+def remove_app_menu_shortcut(
+    *,
+    home_dir: Optional[Path] = None,
+    applications_dir: Optional[Path] = None,
+    cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
+) -> bool:
+    """Usuwa ~/.local/share/applications/wg-gui.desktop i odswieza baze menu."""
+    home = home_dir or Path.home()
+    apps_dir = applications_dir or (home / ".local" / "share" / "applications")
+    run = cmd_runner or _default_cmd_runner
+
+    target = apps_dir / APP_DESKTOP_FILENAME
+    if target.is_file():
+        target.unlink()
+        run(["update-desktop-database", str(apps_dir)])
+        return True
+    return False
+
+
+def install_app_desktop_shortcut(
+    app_dir: Path,
+    *,
+    python_bin: str = "/usr/bin/python3",
+    home_dir: Optional[Path] = None,
+    desktop_dir: Optional[Path] = None,
+    cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
+) -> Path:
+    """Tworzy <desktop_dir>/wg-gui.desktop (0755) i ustawia sume zaufania XFCE."""
+    home = home_dir or Path.home()
+    run = cmd_runner or _default_cmd_runner
+    target_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=run)
+
+    if not target_dir.is_dir():
+        raise FileNotFoundError(f"Katalog pulpitu nie istnieje: {target_dir}")
+
+    content = build_app_desktop_entry(app_dir, python_bin=python_bin)
+    target = target_dir / APP_DESKTOP_FILENAME
+    target.write_text(content, encoding="utf-8")
+    os.chmod(target, 0o755)
+
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    run(["gio", "set", str(target), "metadata::xfce-exe-checksum", digest])
+    return target
+
+
+def remove_app_desktop_shortcut(
+    *,
+    home_dir: Optional[Path] = None,
+    desktop_dir: Optional[Path] = None,
+    cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
+) -> bool:
+    """Usuwa <desktop_dir>/wg-gui.desktop."""
+    home = home_dir or Path.home()
+    run = cmd_runner or _default_cmd_runner
+    target_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=run)
+
+    target = target_dir / APP_DESKTOP_FILENAME
     if target.is_file():
         target.unlink()
         return True
