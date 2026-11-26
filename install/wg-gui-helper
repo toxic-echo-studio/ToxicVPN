@@ -860,7 +860,10 @@ def build_nft_script(
                 f"meta mark 0x{FWMARK_SPLIT:x} meta nfproto ipv6 reject with icmpv6 type admin-prohibited"
             )
 
-        filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} meta nfproto ipv4 accept")
+        if block_ipv6 or block_ipv6_global:
+            filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} meta nfproto ipv4 accept")
+        else:
+            filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} accept")
         if kill_switch:
             filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} reject with icmpx type admin-prohibited")
 
@@ -1441,6 +1444,7 @@ class WgGuiHelper:
                 flush_res = self._run_cmd(["ip", "-4", "route", "flush", "table", str(SPLIT_ROUTE_TABLE)])
                 if flush_res.returncode != 0 and warnings is not None:
                     warnings.append(f"ip route flush table {SPLIT_ROUTE_TABLE} warning: {flush_res.stderr.strip()}")
+                self._run_cmd(["ip", "-6", "route", "flush", "table", str(SPLIT_ROUTE_TABLE)])
             with contextlib.suppress(OSError):
                 state_file.unlink()
             return
@@ -1462,20 +1466,21 @@ class WgGuiHelper:
                 if del_res.returncode != 0:
                     break
 
-        for _ in range(8):
-            del_tbl = self._run_cmd(["ip", "-4", "rule", "del", "lookup", str(SPLIT_ROUTE_TABLE)])
-            if del_tbl.returncode != 0:
-                break
-        for _ in range(8):
-            del_pref90 = self._run_cmd(
-                ["ip", "-4", "rule", "del", "from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"]
-            )
-            if del_pref90.returncode != 0:
-                break
+            for _ in range(8):
+                del_tbl = self._run_cmd(["ip", family, "rule", "del", "lookup", str(SPLIT_ROUTE_TABLE)])
+                if del_tbl.returncode != 0:
+                    break
+            for _ in range(8):
+                del_pref90 = self._run_cmd(
+                    ["ip", family, "rule", "del", "from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"]
+                )
+                if del_pref90.returncode != 0:
+                    break
 
         flush_res = self._run_cmd(["ip", "-4", "route", "flush", "table", str(SPLIT_ROUTE_TABLE)])
         if flush_res.returncode != 0 and warnings is not None:
             warnings.append(f"ip route flush table {SPLIT_ROUTE_TABLE} warning: {flush_res.stderr.strip()}")
+        self._run_cmd(["ip", "-6", "route", "flush", "table", str(SPLIT_ROUTE_TABLE)])
 
     def _read_nft_status_full(self) -> tuple[bool, Optional[dict[str, Any]], Optional[dict[str, Any]]]:
         res = self._run_cmd(["nft", "-j", "list", "table", "inet", "wg_gui"])
@@ -1882,12 +1887,23 @@ class WgGuiHelper:
                     ["from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"],
                     ["fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "100"],
                 ]
+                allow_ipv6_split = (not bool(settings.get("block_ipv6", True))) and (
+                    not bool(settings.get("block_ipv6_global", False))
+                )
+                rules_v6: list[list[str]] = (
+                    [
+                        ["from", "all", "lookup", "main", "suppress_prefixlength", "0", "pref", "90"],
+                        ["fwmark", f"0x{FWMARK_SPLIT:x}", "lookup", str(SPLIT_ROUTE_TABLE), "pref", "100"],
+                    ]
+                    if allow_ipv6_split
+                    else []
+                )
                 self._write_split_routing_state(
                     {
                         "profile": profile,
                         "split_mode": split_mode,
                         "rules_v4": rules_v4,
-                        "rules_v6": [],
+                        "rules_v6": rules_v6,
                         "managed_table": True,
                     }
                 )
@@ -1905,6 +1921,22 @@ class WgGuiHelper:
                     rr = self._run_cmd(["ip", "-4", "rule", "add", *r_args])
                     if rr.returncode != 0:
                         raise HelperError("INTERNAL_ERROR", f"Blad dodania reguly ip rule: {rr.stderr.strip()}")
+                if allow_ipv6_split:
+                    rt6_1 = self._run_cmd(
+                        ["ip", "-6", "route", "replace", "default", "dev", profile, "table", str(SPLIT_ROUTE_TABLE), "metric", "100"]
+                    )
+                    if rt6_1.returncode != 0:
+                        warnings.append(f"ip -6 route replace default skipped: {rt6_1.stderr.strip()}")
+                    else:
+                        rt6_2 = self._run_cmd(
+                            ["ip", "-6", "route", "replace", "blackhole", "default", "table", str(SPLIT_ROUTE_TABLE), "metric", "1000"]
+                        )
+                        if rt6_2.returncode != 0:
+                            warnings.append(f"ip -6 route replace blackhole skipped: {rt6_2.stderr.strip()}")
+                        for r6_args in rules_v6:
+                            rr6 = self._run_cmd(["ip", "-6", "rule", "add", *r6_args])
+                            if rr6.returncode != 0:
+                                warnings.append(f"ip -6 rule add best-effort skipped: {rr6.stderr.strip()}")
 
             # rp_filter=2 wylacznie na <iface> i <wan_dev>
             self._set_rp_filter_loose(profile)

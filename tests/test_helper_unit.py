@@ -906,6 +906,22 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(restored, [])
         self.assertTrue(rp_file.is_file())
 
+    def test_only_in_tunnel_ipv6_routing_when_block_ipv6_false(self) -> None:
+        self._import_proton("proton-pl", {"split_mode": "only_in_tunnel", "block_ipv6": False, "block_ipv6_global": False})
+        rc, _ = self.helper.dispatch(["hook-up", "proton-pl"])
+        self.assertEqual(rc, 0)
+        s_only = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin][-1]
+        self.assertIn("meta mark 0x100 accept", s_only)
+        self.assertNotIn("meta mark 0x100 meta nfproto ipv4 accept", s_only)
+        self.assertTrue(
+            any(argv == ["ip", "-6", "route", "replace", "default", "dev", "proton-pl", "table", "51825", "metric", "100"] for argv, _ in self.runner.calls)
+        )
+        self.assertTrue(
+            any(argv == ["ip", "-6", "rule", "add", "fwmark", "0x100", "lookup", "51825", "pref", "100"] for argv, _ in self.runner.calls)
+        )
+        self.helper.dispatch(["hook-down", "proton-pl"])
+        self.assertTrue(any(argv == ["ip", "-6", "route", "flush", "table", "51825"] for argv, _ in self.runner.calls))
+
 
 if __name__ == "__main__":
     unittest.main()
