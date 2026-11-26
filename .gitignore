@@ -1,0 +1,123 @@
+# ==============================================================================
+# WZORCOWY ZESTAW REGUŁ WYKLUCZEŃ (.gitignore) DLA EKOSYSTEMU ANTYGRAVITY
+# + Reguły specyficzne dla projektu wg-gui
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 0. REGUŁY SPECYFICZNE DLA WG-GUI (KLUCZE WIREGUARD, BACKUPY, OBRAZY VM)
+# ------------------------------------------------------------------------------
+*.conf
+*.VPNbak*
+*.qcow2
+*.img
+*.iso
+
+# ------------------------------------------------------------------------------
+# 1. SEKRETY, KLUCZE I PLIKI ŚRODOWISKOWE (NAJWYŻSZY PRIORYTET BEZPIECZEŃSTWA)
+# ------------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.sample
+credentials.json
+client_secret*.json
+secrets.json
+*.pem
+*.key
+*.cert
+*.cer
+*.crt
+*.p12
+*.pfx
+*id_rsa*
+*id_dsa*
+*id_ecdsa*
+*id_ed25519*
+.netrc
+.pgpass
+
+# ------------------------------------------------------------------------------
+# 2. NARZĘDZIA AI, PROFILE I LOKALNE ZASOBY AGENTÓW
+# ------------------------------------------------------------------------------
+.gemini/
+.agents/
+.aider*
+.kilo/
+kilo.jsonc
+AGENTS.md
+
+.aider.chat.history.md
+.aider.input.history
+.aider.tags.cache.v*
+
+backup/
+sensitive_gemini_backup/
+temp_*/
+
+# ------------------------------------------------------------------------------
+# 3. SPECYFICZNE ARTEFAKTY SYSTEMU WINDOWS
+# ------------------------------------------------------------------------------
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+*.bat.log
+
+# ------------------------------------------------------------------------------
+# 4. SPECYFICZNE ARTEFAKTY SYSTEMU LINUX I MACOS
+# ------------------------------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+*~
+*.swp
+*.swo
+
+# ------------------------------------------------------------------------------
+# 5. ŚRODOWISKA PROGRAMISTYCZNE, EDYTORY I IDE
+# ------------------------------------------------------------------------------
+.vscode/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# ------------------------------------------------------------------------------
+# 6. PYTHON, ŚRODOWISKA WIRTUALNE I PAMIĘĆ PODRĘCZNA
+# ------------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# ------------------------------------------------------------------------------
+# 7. NODE.JS, PAKIETY WEBOWE I SKRYPTY BUDOWANIA
+# ------------------------------------------------------------------------------
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ------------------------------------------------------------------------------
+# 8. DANE TYMCZASOWE, LOGI I ZRZUTY PROCESÓW
+# ------------------------------------------------------------------------------
+*.tmp
+*.temp
+*.log
+*.bak
+*.orig
+*.pid
+*.seed

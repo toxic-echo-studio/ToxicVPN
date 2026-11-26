@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# wg-gui - Helper do rootless QEMU/KVM VM Debian 13 na Worker1 (konto agent)
+# Siec wylacznie user-mode NAT (zgodnosc z firewallem IP-MAC w LAN).
+#
+# Podkomendy:
+#   init [sciezka_do_bazowego.qcow2]  - pobiera/kopiuje obraz, tworzy overlay i seed.iso
+#   start                             - uruchamia VM w tle (KVM + user-mode NAT)
+#   stop                              - zatrzymuje VM (SIGTERM -> SIGKILL fallback)
+#   ssh [komenda...]                  - laczy sie po SSH na 127.0.0.1:2222
+#   console                           - podpina do konsoli szeregowej VM
+#   snapshot-reset                    - odtwarza czysty overlay qcow2 z backing image
+# ==============================================================================
+set -euo pipefail
+
+VM_DIR="${VM_DIR:-/var/cache/worker/vm/wg-gui-deb13}"
+BASE_IMG="${VM_DIR}/debian-13-genericcloud-amd64.qcow2"
+OVERLAY_IMG="${VM_DIR}/overlay.qcow2"
+SEED_ISO="${VM_DIR}/seed.iso"
+USER_DATA="${VM_DIR}/user-data"
+META_DATA="${VM_DIR}/meta-data"
+
+RUNTIME_DIR="${RUNTIME_DIR:-/tmp/worker}"
+CONSOLE_SOCK="${RUNTIME_DIR}/wg-gui-vm.sock"
+PID_FILE="${RUNTIME_DIR}/wg-gui-vm.pid"
+LOG_FILE="${RUNTIME_DIR}/wg-gui-vm.log"
+
+DEBIAN_CLOUD_URL="${DEBIAN_CLOUD_URL:-https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2}"
+WARP_PROXY="${WARP_PROXY:-socks5h://127.0.0.1:40000}"
+
+VM_USER="${VM_USER:-debian}"
+VM_SSH_PORT="${VM_SSH_PORT:-2222}"
+VM_RAM_MB="${VM_RAM_MB:-2048}"
+VM_CPUS="${VM_CPUS:-2}"
+VM_DISK_SIZE="${VM_DISK_SIZE:-12G}"
+ENABLE_VNC="${ENABLE_VNC:-0}"
+SSH_PUBKEY="${SSH_PUBKEY:-}"
+
+usage() {
+    cat <<EOF
+Uzycie: $(basename "$0") <podkomenda> [argumenty]
+
+Podkomendy:
+  init [lokalny_obraz.qcow2]  Przygotowuje obraz bazowy, overlay qcow2 i seed.iso
+  start                       Uruchamia VM Debian 13 (KVM, user-mode NAT, 127.0.0.1:${VM_SSH_PORT})
+  stop                        Zatrzymuje dzialajaca VM
+  ssh [komenda...]            Laczy sie przez SSH jako ${VM_USER}@127.0.0.1:${VM_SSH_PORT}
+  console                     Podpina do konsoli szeregowej (${CONSOLE_SOCK})
+  snapshot-reset              Resetuje overlay.qcow2 do czystego stanu z obrazu bazowego
+
+Zmienne srodowiskowe:
+  VM_DIR        Katalog roboczy VM (domyslnie: ${VM_DIR})
+  ENABLE_VNC    1 = wlacz VNC na 127.0.0.1:1 (domyslnie: 0)
+  WARP_PROXY    Proxy SOCKS5 do pobrania obrazu (domyslnie: ${WARP_PROXY}; puste = bez proxy)
+  SSH_PUBKEY    Sciezka do klucza publicznego SSH (domyslnie: automatyczne wykrycie z ~/.ssh/*.pub)
+EOF
+}
+
+require_cmd() {
+    local cmd="$1"
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "BLAD: Brak wymaganego polecenia '${cmd}' w PATH." >&2
+        echo "Zainstaluj pakiety na hoscie: qemu-system-x86 qemu-utils cloud-image-utils" >&2
+        exit 1
+    fi
+}
+
+is_running() {
+    if [[ -f "$PID_FILE" ]]; then
+        local pid
+        pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+find_ssh_pubkey() {
+    if [[ -n "$SSH_PUBKEY" && -r "$SSH_PUBKEY" ]]; then
+        echo "$SSH_PUBKEY"
+        return 0
+    fi
+    for candidate in "$HOME/.ssh/id_ed25519.pub" "$HOME/.ssh/id_rsa.pub" "$HOME/.ssh/authorized_keys"; do
+        if [[ -r "$candidate" ]]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    echo "BLAD: Nie znaleziono klucza publicznego SSH. Ustaw zmienna SSH_PUBKEY=/sciezka/klucz.pub." >&2
+    exit 1
+}
+
+create_overlay() {
+    if [[ ! -f "$BASE_IMG" ]]; then
+        echo "BLAD: Brak obrazu bazowego ${BASE_IMG}. Uruchom najpierw: $(basename "$0") init" >&2
+        exit 1
+    fi
+    rm -f "$OVERLAY_IMG"
+    qemu-img create -f qcow2 -F qcow2 -b "$BASE_IMG" "$OVERLAY_IMG" "$VM_DISK_SIZE"
+}
+
+cmd_init() {
+    local local_img="${1:-}"
+    require_cmd qemu-img
+    require_cmd cloud-localds
+
+    mkdir -p "$VM_DIR" "$RUNTIME_DIR"
+
+    if [[ -n "$local_img" ]]; then
+        if [[ ! -r "$local_img" ]]; then
+            echo "BLAD: Nie mozna odczytac lokalnego obrazu: ${local_img}" >&2
+            exit 1
+        fi
+        cp -f "$local_img" "$BASE_IMG"
+        echo "Skopiowano lokalny obraz bazowy do ${BASE_IMG}."
+    elif [[ ! -f "$BASE_IMG" ]]; then
+        require_cmd curl
+        echo "Pobieranie obrazu Debian 13 genericcloud do ${BASE_IMG}..."
+        local -a curl_args=(-fL --retry 3 -o "${BASE_IMG}.part")
+        if [[ -n "$WARP_PROXY" ]]; then
+            curl_args+=(--proxy "$WARP_PROXY")
+        fi
+        curl "${curl_args[@]}" "$DEBIAN_CLOUD_URL"
+        mv -f "${BASE_IMG}.part" "$BASE_IMG"
+        echo "Pobrano obraz bazowy: ${BASE_IMG}."
+    else
+        echo "Obraz bazowy juz istnieje: ${BASE_IMG}."
+    fi
+
+    local pubkey_file pubkey_line
+    pubkey_file="$(find_ssh_pubkey)"
+    pubkey_line="$(head -n 1 "$pubkey_file")"
+
+    cat > "$USER_DATA" <<EOF
+#cloud-config
+hostname: wg-gui-deb13
+manage_etc_hosts: true
+users:
+  - name: ${VM_USER}
+    groups: sudo
+    shell: /bin/bash
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    ssh_authorized_keys:
+      - ${pubkey_line}
+package_update: false
+EOF
+
+    cat > "$META_DATA" <<EOF
+instance-id: wg-gui-deb13-01
+local-hostname: wg-gui-deb13
+EOF
+
+    cloud-localds "$SEED_ISO" "$USER_DATA" "$META_DATA"
+    create_overlay
+
+    echo "Inicjalizacja zakonczona:"
+    echo "  Obraz bazowy : ${BASE_IMG}"
+    echo "  Overlay      : ${OVERLAY_IMG}"
+    echo "  Cloud-init   : ${SEED_ISO}"
+}
+
+cmd_start() {
+    require_cmd qemu-system-x86_64
+    mkdir -p "$RUNTIME_DIR"
+
+    if is_running; then
+        echo "VM juz dziala (PID $(cat "$PID_FILE"))."
+        return 0
+    fi
+
+    if [[ ! -f "$OVERLAY_IMG" || ! -f "$SEED_ISO" ]]; then
+        echo "BLAD: Brak overlay.qcow2 lub seed.iso w ${VM_DIR}. Uruchom najpierw: $(basename "$0") init" >&2
+        exit 1
+    fi
+
+    if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+        echo "BLAD: Brak dostepu RW do /dev/kvm. Dodaj uzytkownika do grupy 'kvm' na hoscie." >&2
+        exit 1
+    fi
+
+    rm -f "$CONSOLE_SOCK"
+
+    local -a qemu_args=(
+        -name "wg-gui-deb13"
+        -enable-kvm
+        -cpu host
+        -smp "$VM_CPUS"
+        -m "$VM_RAM_MB"
+        -drive "file=${OVERLAY_IMG},format=qcow2,if=virtio"
+        -drive "file=${SEED_ISO},format=raw,if=virtio,readonly=on"
+        -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:${VM_SSH_PORT}-:22"
+        -serial "unix:${CONSOLE_SOCK},server=on,wait=off"
+        -pidfile "$PID_FILE"
+        -daemonize
+    )
+
+    if [[ "$ENABLE_VNC" == "1" ]]; then
+        qemu_args+=(-vnc "127.0.0.1:1")
+    else
+        qemu_args+=(-display none)
+    fi
+
+    qemu-system-x86_64 "${qemu_args[@]}" 2>>"$LOG_FILE"
+    echo "VM uruchomiona (PID $(cat "$PID_FILE"))."
+    echo "  SSH     : ssh -p ${VM_SSH_PORT} ${VM_USER}@127.0.0.1"
+    echo "  Konsola : ${CONSOLE_SOCK}"
+    if [[ "$ENABLE_VNC" == "1" ]]; then
+        echo "  VNC     : 127.0.0.1:5901 (display :1)"
+    fi
+}
+
+cmd_stop() {
+    if ! is_running; then
+        echo "VM nie jest uruchomiona."
+        rm -f "$PID_FILE" "$CONSOLE_SOCK"
+        return 0
+    fi
+
+    local pid
+    pid="$(cat "$PID_FILE")"
+    echo "Zatrzymywanie VM (PID ${pid})..."
+    kill -TERM "$pid" 2>/dev/null || true
+
+    local waited=0
+    while kill -0 "$pid" 2>/dev/null && [[ "$waited" -lt 15 ]]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+
+    if kill -0 "$pid" 2>/dev/null; then
+        echo "Wymuszanie zatrzymania VM (SIGKILL)..."
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
+
+    rm -f "$PID_FILE" "$CONSOLE_SOCK"
+    echo "VM zatrzymana."
+}
+
+cmd_ssh() {
+    require_cmd ssh
+    exec ssh \
+        -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null \
+        -p "$VM_SSH_PORT" \
+        "${VM_USER}@127.0.0.1" "$@"
+}
+
+cmd_console() {
+    if [[ ! -S "$CONSOLE_SOCK" ]]; then
+        echo "BLAD: Brak socketu konsoli ${CONSOLE_SOCK}. Czy VM dziala?" >&2
+        exit 1
+    fi
+    if command -v socat >/dev/null 2>&1; then
+        echo "Laczenie z konsola szeregowa (wyjscie: Ctrl+])..."
+        exec socat -,raw,echo=0,escape=0x1d "UNIX-CONNECT:${CONSOLE_SOCK}"
+    elif command -v nc >/dev/null 2>&1; then
+        echo "Laczenie z konsola szeregowa przez nc (wyjscie: Ctrl+C)..."
+        exec nc -U "$CONSOLE_SOCK"
+    else
+        echo "BLAD: Zainstaluj 'socat' lub 'netcat-openbsd' aby podlaczyc sie do ${CONSOLE_SOCK}." >&2
+        exit 1
+    fi
+}
+
+cmd_snapshot_reset() {
+    require_cmd qemu-img
+    if is_running; then
+        cmd_stop
+    fi
+    create_overlay
+    echo "Zresetowano overlay ${OVERLAY_IMG} do czystego stanu z obrazu bazowego."
+}
+
+main() {
+    local subcmd="${1:-}"
+    if [[ -z "$subcmd" ]]; then
+        usage
+        exit 1
+    fi
+    shift
+
+    case "$subcmd" in
+        init) cmd_init "$@" ;;
+        start) cmd_start ;;
+        stop) cmd_stop ;;
+        ssh) cmd_ssh "$@" ;;
+        console) cmd_console ;;
+        snapshot-reset) cmd_snapshot_reset ;;
+        -h|--help|help) usage ;;
+        *)
+            echo "BLAD: Nieznana podkomenda '${subcmd}'." >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+main "$@"
