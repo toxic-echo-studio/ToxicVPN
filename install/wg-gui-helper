@@ -791,6 +791,7 @@ def build_nft_script(
         f"meta mark 0x{FWMARK_WG_QUICK:x} accept",
     ]
     nat_post_rules: list[str] = []
+    filter_post_rules: list[str] = []
     filter_in_rules: list[str] = [
         'iifname "lo" accept',
         "ct state established,related accept",
@@ -801,7 +802,7 @@ def build_nft_script(
         if split_mode == "exclude":
             if split_gid is None:
                 raise HelperError("SPLIT_GROUP_MISSING", "Brak GID grupy wg-split.")
-            route_rules.append(f"meta skgid {int(split_gid)} meta mark set 0x{FWMARK_SPLIT:x}")
+            route_rules.append(f'oifname != "lo" meta skgid {int(split_gid)} meta mark set 0x{FWMARK_SPLIT:x}')
             if router_dns:
                 rdns = validate_ipv4(router_dns, "router_dns")
                 nat_out_rules.append(
@@ -838,7 +839,7 @@ def build_nft_script(
         # Wariant B: tylko wybrane aplikacje (wg-split) w tunelu
         if split_gid is None:
             raise HelperError("SPLIT_GROUP_MISSING", "Brak GID grupy wg-split.")
-        route_rules.append(f"meta skgid {int(split_gid)} meta mark set 0x{FWMARK_SPLIT:x}")
+        route_rules.append(f'oifname != "lo" meta skgid {int(split_gid)} meta mark set 0x{FWMARK_SPLIT:x}')
         if tunnel_dns:
             tdns = validate_ipv4(tunnel_dns, "tunnel_dns")
             nat_out_rules.append(
@@ -859,15 +860,23 @@ def build_nft_script(
                 f"meta mark 0x{FWMARK_SPLIT:x} meta nfproto ipv6 reject with icmpv6 type admin-prohibited"
             )
 
-        if block_lan:
-            filter_out_rules.append(
-                f'meta mark 0x{FWMARK_SPLIT:x} oifname != "{iface}" ip daddr $LAN_NETS reject with icmp type admin-prohibited'
-            )
-            filter_in_rules.append(f'iifname != "{iface}" ip saddr $LAN_NETS drop')
-
-        filter_out_rules.append(f'meta mark 0x{FWMARK_SPLIT:x} oifname "{iface}" accept')
+        filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} meta nfproto ipv4 accept")
         if kill_switch:
             filter_out_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} reject with icmpx type admin-prohibited")
+
+        filter_post_rules.append(f'oifname "{iface}" tcp flags syn / syn,rst tcp option maxseg size set rt mtu')
+        if block_lan:
+            filter_in_rules.append(f'iifname != "{iface}" ip saddr $LAN_NETS drop')
+            filter_post_rules.append(
+                f'meta mark 0x{FWMARK_SPLIT:x} iifname != "{iface}" oifname != "lo" oifname != "{iface}" ip daddr $LAN_NETS drop'
+            )
+        if kill_switch:
+            filter_post_rules.append(
+                f'meta mark 0x{FWMARK_SPLIT:x} iifname != "{iface}" oifname != "lo" oifname != "{iface}" drop'
+            )
+        nat_post_rules.append(
+            f'meta mark 0x{FWMARK_SPLIT:x} oifname "{iface}" masquerade'
+        )
 
     else:
         raise HelperError("INVALID_ARGS", f"Nieznany tryb split_mode: {split_mode!r}")
@@ -889,6 +898,7 @@ def build_nft_script(
     lines.extend(_fmt_chain("nat_out", "type nat hook output priority -100; policy accept;", nat_out_rules))
     lines.extend(_fmt_chain("filter_out", "type filter hook output priority 0; policy accept;", filter_out_rules))
     lines.extend(_fmt_chain("nat_post", "type nat hook postrouting priority 100; policy accept;", nat_post_rules))
+    lines.extend(_fmt_chain("filter_post", "type filter hook postrouting priority 0; policy accept;", filter_post_rules))
     lines.extend(_fmt_chain("filter_in", "type filter hook input priority 0; policy accept;", filter_in_rules))
     lines.append("}")
     lines.append("")
@@ -1518,7 +1528,8 @@ class WgGuiHelper:
             return False
 
         has_route_mark = False
-        has_filter_accept = False
+        has_nat_masq = False
+        has_filter_rule = False
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -1547,7 +1558,7 @@ class WgGuiHelper:
                 if has_skgid and sets_mark:
                     has_route_mark = True
 
-            elif chain == "filter_out":
+            elif chain == "nat_post":
                 matches_mark = any(
                     isinstance(e, dict)
                     and isinstance(e.get("match"), dict)
@@ -1562,11 +1573,22 @@ class WgGuiHelper:
                     and e["match"].get("right") == profile
                     for e in expr
                 )
-                has_accept = any(isinstance(e, dict) and "accept" in e for e in expr)
-                if matches_mark and matches_oif and has_accept:
-                    has_filter_accept = True
+                has_masq = any(isinstance(e, dict) and "masquerade" in e for e in expr)
+                if matches_mark and matches_oif and has_masq:
+                    has_nat_masq = True
 
-        if not (has_route_mark and has_filter_accept):
+            elif chain == "filter_out":
+                matches_mark = any(
+                    isinstance(e, dict)
+                    and isinstance(e.get("match"), dict)
+                    and e["match"].get("left") == {"meta": {"key": "mark"}}
+                    and self._is_split_mark_value(e["match"].get("right"))
+                    for e in expr
+                )
+                if matches_mark:
+                    has_filter_rule = True
+
+        if not (has_route_mark and has_nat_masq and has_filter_rule):
             return False
 
         rt_res = self._run_cmd(["ip", "-4", "route", "show", "table", str(SPLIT_ROUTE_TABLE)])
@@ -1802,6 +1824,15 @@ class WgGuiHelper:
                     "INVALID_ARGS",
                     "Brak poprawnego adresu TUNNEL_DNS dla trybu only_in_tunnel.",
                 )
+            # Przy Table = off wg-quick nie ustawia fwmark na interfejsie WG, przez co
+            # zaszyfrowane pakiety UDP dziedziczylyby skb->mark=0x100 i wpadaly w filter_post.
+            if (self.env.sys_class_net / profile).exists():
+                fw_res = self._run_cmd(["wg", "set", profile, "fwmark", f"0x{FWMARK_WG_QUICK:x}"])
+                if fw_res.returncode != 0:
+                    raise HelperError(
+                        "INTERNAL_ERROR",
+                        f"Blad ustawienia fwmark 0x{FWMARK_WG_QUICK:x} na {profile}: {fw_res.stderr.strip()}",
+                    )
 
         # Idempotentnosc przy ponownym reapply / sprzataniu po przerwaniu: najpierw usun wlasny stan
         if self.env.split_routing_state_file.exists():
@@ -2030,24 +2061,34 @@ class WgGuiHelper:
                 with contextlib.suppress(OSError):
                     backup_path.unlink()
 
+        reapplied = False
+        reapply_if_active = bool(payload.get("reapply_if_active", False))
+        is_active = reapply_if_active and profile in self._list_active_wg_interfaces()
+        need_service_reload = is_active and (prev_conf_raw is not None and rendered_conf != prev_conf_raw)
+
+        if need_service_reload:
+            stop_res = self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
+            if stop_res.returncode != 0:
+                if backup_path is not None:
+                    with contextlib.suppress(OSError):
+                        backup_path.unlink()
+                raise HelperError(
+                    "SYSTEMCTL_ERROR",
+                    f"Blad zatrzymania {profile} przed przeladowaniem (zmiany wycofane): {stop_res.stderr.strip()}",
+                )
+
         try:
             atomic_write_file(conf_path, rendered_conf, 0o600)
             self._save_profile_json(profile, profile_meta, gid)
         except Exception:
             _rollback_save_files()
+            if need_service_reload:
+                with contextlib.suppress(Exception):
+                    self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
             raise
 
-        reapplied = False
-        reapply_if_active = bool(payload.get("reapply_if_active", False))
-        if reapply_if_active and profile in self._list_active_wg_interfaces():
-            if prev_conf_raw is not None and rendered_conf != prev_conf_raw:
-                stop_res = self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
-                if stop_res.returncode != 0:
-                    _rollback_save_files()
-                    raise HelperError(
-                        "SYSTEMCTL_ERROR",
-                        f"Blad zatrzymania {profile} przed przeladowaniem (zmiany wycofane): {stop_res.stderr.strip()}",
-                    )
+        if is_active:
+            if need_service_reload:
                 start_res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
                 if start_res.returncode != 0:
                     _rollback_save_files()
@@ -2368,8 +2409,6 @@ class WgGuiHelper:
             atomic_write_file(new_backup_path, prev_conf_raw, 0o600)
 
         rendered_conf = render_managed_conf(parsed, profile, restored_meta, self.env.helper_path)
-        atomic_write_file(conf_path, rendered_conf, 0o600)
-        self._save_profile_json(profile, restored_meta, gid)
 
         def _rollback_restore_files() -> None:
             if prev_conf_raw is not None:
@@ -2379,16 +2418,30 @@ class WgGuiHelper:
                 with contextlib.suppress(OSError):
                     new_backup_path.unlink()
 
-        reloaded = False
-        # Jesli profil jest aktywny, przeladuj go
-        if profile in self._list_active_wg_interfaces():
+        need_service_reload = profile in self._list_active_wg_interfaces()
+        if need_service_reload:
             stop_res = self._run_cmd(["systemctl", "stop", f"wg-quick@{profile}"])
             if stop_res.returncode != 0:
-                _rollback_restore_files()
+                if new_backup_path is not None:
+                    with contextlib.suppress(OSError):
+                        new_backup_path.unlink()
                 raise HelperError(
                     "SYSTEMCTL_ERROR",
                     f"Blad zatrzymania {profile} podczas restore (zmiany wycofane): {stop_res.stderr.strip()}",
                 )
+
+        try:
+            atomic_write_file(conf_path, rendered_conf, 0o600)
+            self._save_profile_json(profile, restored_meta, gid)
+        except Exception:
+            _rollback_restore_files()
+            if need_service_reload:
+                with contextlib.suppress(Exception):
+                    self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
+            raise
+
+        reloaded = False
+        if need_service_reload:
             up_res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
             if up_res.returncode != 0:
                 _rollback_restore_files()
@@ -2501,11 +2554,17 @@ class WgGuiHelper:
     def cmd_emergency_reset(self, args: list[str]) -> dict[str, Any]:
         if args:
             raise HelperError("INVALID_ARGS", "Podkomenda emergency-reset nie przyjmuje argumentow.")
+        active_ifaces = self._list_active_wg_interfaces()
         stopped: list[str] = []
-        for iface in self._list_active_wg_interfaces():
+        for iface in active_ifaces:
             res = self._run_cmd(["systemctl", "stop", f"wg-quick@{iface}"])
             if res.returncode == 0:
                 stopped.append(iface)
+
+        active_set = set(active_ifaces)
+        for prof in self._list_managed_profiles():
+            if prof not in active_set:
+                self._run_cmd(["systemctl", "stop", f"wg-quick@{prof}"])
 
         nft_res = self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
         nft_removed = nft_res.returncode == 0

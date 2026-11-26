@@ -426,7 +426,10 @@ class TestHelperUnit(HelperTestBase):
         rc_only, _ = self.helper.dispatch(["hook-up", "proton-pl"])
         self.assertEqual(rc_only, 0)
         s_only = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin][-1]
-        self.assertIn("meta skgid 987 meta mark set 0x100", s_only)
+        self.assertIn('oifname != "lo" meta skgid 987 meta mark set 0x100', s_only)
+        self.assertIn('meta mark 0x100 meta nfproto ipv4 accept', s_only)
+        self.assertIn('meta mark 0x100 oifname "proton-pl" masquerade', s_only)
+        self.assertIn('meta mark 0x100 iifname != "proton-pl" oifname != "lo" oifname != "proton-pl" drop', s_only)
         self.assertIn("dnat ip to 10.2.0.1:53", s_only)
         self.assertIn("meta nfproto ipv6 reject with icmpv6 type admin-prohibited", s_only)
         self.assertTrue(
@@ -832,8 +835,18 @@ class TestHelperUnit(HelperTestBase):
                             "handle": 11,
                             "expr": [
                                 {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
-                                {"match": {"left": {"meta": {"key": "oifname"}}, "right": "proton-pl"}},
                                 {"accept": None},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "nat_post",
+                            "handle": 12,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"match": {"left": {"meta": {"key": "oifname"}}, "right": "proton-pl"}},
+                                {"masquerade": None},
                             ],
                         }
                     },
