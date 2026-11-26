@@ -78,8 +78,8 @@ Awaryjny 1-liner bez helpera:
 
 ```bash
 sudo nft destroy table inet wg_gui 2>/dev/null || true
-sudo ip -4 rule del fwmark 0x100 2>/dev/null || true
-sudo ip -6 rule del fwmark 0x100 2>/dev/null || true
+while sudo ip -4 rule del fwmark 0x100 2>/dev/null; do :; done
+while sudo ip -6 rule del fwmark 0x100 2>/dev/null; do :; done
 sudo ip -4 route flush table 51825 2>/dev/null || true
 ```
 
