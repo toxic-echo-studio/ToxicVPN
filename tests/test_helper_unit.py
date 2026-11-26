@@ -612,6 +612,10 @@ class TestHelperUnit(HelperTestBase):
         self.assertTrue(any(d.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "pl" for d in descs))
 
     def test_default_cmd_runner_missing_binary_and_lock_does_not_mask_oserror(self) -> None:
+        sub_env = self.mod._build_subproc_env()
+        self.assertIn("/usr/sbin", sub_env["PATH"].split(":"))
+        self.assertIn("/sbin", sub_env["PATH"].split(":"))
+
         res = self.mod._default_cmd_runner(["nonexistent-binary-wg-gui-test-12345"])
         self.assertEqual(res.returncode, 127)
         self.assertTrue(res.stderr)

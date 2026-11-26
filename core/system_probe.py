@@ -10,7 +10,7 @@ import pwd
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional, Sequence
 
 from core.constants import (
     HELPER_API_VERSION,
@@ -58,6 +58,31 @@ def _default_cmd_runner(argv: list[str]) -> ProbeCmdResult:
         return ProbeCmdResult(127, "", str(exc))
 
 
+SBIN_FALLBACK_DIRS = ("/usr/local/sbin", "/usr/sbin", "/sbin")
+
+
+def build_extended_path(
+    base_path: Optional[str] = None,
+    extra_dirs: Sequence[str] = SBIN_FALLBACK_DIRS,
+) -> str:
+    """Rozszerza PATH o katalogi sbin bez duplikatow i pustych wpisow."""
+    raw = os.environ.get("PATH", "") if base_path is None else base_path
+    seen: list[str] = []
+    for entry in [*raw.split(os.pathsep), *extra_dirs]:
+        if entry and entry not in seen:
+            seen.append(entry)
+    return os.pathsep.join(seen)
+
+
+def _default_which(
+    cmd: str,
+    *,
+    base_path: Optional[str] = None,
+    extra_dirs: Sequence[str] = SBIN_FALLBACK_DIRS,
+) -> Optional[str]:
+    return shutil.which(cmd, path=build_extended_path(base_path, extra_dirs))
+
+
 def _default_proc_names() -> set[str]:
     names: set[str] = set()
     proc_root = Path("/proc")
@@ -88,7 +113,7 @@ class ProbeEnv:
     helper_path: str = HELPER_PATH
     policy_path: Path = Path(POLICY_PATH)
     cmd_runner: Callable[[list[str]], ProbeCmdResult] = _default_cmd_runner
-    which_fn: Callable[[str], Optional[str]] = shutil.which
+    which_fn: Callable[[str], Optional[str]] = _default_which
     pwd_getpwuid: Callable[[int], Any] = pwd.getpwuid
     grp_getgrgid: Callable[[int], Any] = grp.getgrgid
     grp_getgrnam: Callable[[str], Any] = grp.getgrnam

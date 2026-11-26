@@ -225,6 +225,56 @@ class TestCoreSystemProbe(unittest.TestCase):
             self.assertFalse(any(cmd[0] == "apt" or "apt" in cmd for cmd in called_cmds))
             self.assertTrue(any(cmd[:2] == ["sudo", "-n"] for cmd in called_cmds))
 
+    def test_sbin_binaries_detected_when_missing_from_user_path(self) -> None:
+        ext = system_probe.build_extended_path("/usr/bin:/usr/sbin", ("/usr/local/sbin", "/usr/sbin", "/sbin"))
+        parts = ext.split(":")
+        self.assertEqual(len(parts), len(set(parts)))
+        self.assertIn("/sbin", parts)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            user_bin = root / "user_bin"
+            sys_sbin = root / "sys_sbin"
+            user_bin.mkdir()
+            sys_sbin.mkdir()
+
+            for tool in ("wg", "wg-quick", "pkexec", "sg"):
+                p = user_bin / tool
+                p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                p.chmod(0o755)
+
+            for sbin_tool in ("nft", "resolvconf"):
+                p = sys_sbin / sbin_tool
+                p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                p.chmod(0o755)
+
+            env = system_probe.ProbeEnv(
+                var_lib_dir=root / "var/lib/wg-gui",
+                sys_class_net=root / "sys/class/net",
+                resolv_conf_path=root / "resolv.conf",
+                policy_path=root / "org.wggui.helper.policy",
+                cmd_runner=lambda _argv: system_probe.ProbeCmdResult(1, "", ""),
+                which_fn=lambda name: system_probe._default_which(
+                    name,
+                    base_path=str(user_bin),
+                    extra_dirs=(str(sys_sbin),),
+                ),
+                pwd_getpwuid=lambda _u: types.SimpleNamespace(pw_name="mighn", pw_gid=1000),
+                grp_getgrgid=lambda _g: types.SimpleNamespace(gr_name="mighn"),
+                grp_getgrnam=lambda _n: types.SimpleNamespace(gr_gid=987, gr_mem=["mighn"]),
+                getuid_fn=lambda: 1000,
+                getgroups_fn=lambda: [1000, 987],
+                proc_names_fn=lambda: {"polkit-mate-authentication-agent-1"},
+                gtk3_check_fn=lambda: True,
+            )
+
+            diag = system_probe.run_diagnostics(Path("/opt/wg-gui"), env)
+            by_name = {t["name"]: t["present"] for t in diag["tools"]}
+            self.assertTrue(by_name["nft"])
+            self.assertTrue(by_name["resolvconf"])
+            self.assertNotIn("nftables", diag["missing_packages"])
+            self.assertNotIn("openresolv", diag["missing_packages"])
+
 
 class TestCoreRunner(unittest.TestCase):
     """Testy routingu transportu direct / sudo -n / pkexec oraz watkow async."""
