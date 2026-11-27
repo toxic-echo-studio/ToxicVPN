@@ -21,13 +21,15 @@ USER_DATA="${VM_DIR}/user-data"
 META_DATA="${VM_DIR}/meta-data"
 VM_SSH_KEY="${VM_SSH_KEY:-${VM_DIR}/vm_id_ed25519}"
 
-RUNTIME_DIR="${RUNTIME_DIR:-${XDG_RUNTIME_DIR:-${VM_DIR}/run}}"
+RUNTIME_DIR="${RUNTIME_DIR:-${XDG_RUNTIME_DIR:-${VM_DIR}/run}/wg-gui-vm}"
 CONSOLE_SOCK="${RUNTIME_DIR}/wg-gui-vm.sock"
 PID_FILE="${RUNTIME_DIR}/wg-gui-vm.pid"
 LOG_FILE="${RUNTIME_DIR}/wg-gui-vm.log"
 
 DEBIAN_CLOUD_URL="${DEBIAN_CLOUD_URL:-https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2}"
 SKIP_SHA512_VERIFY="${SKIP_SHA512_VERIFY:-0}"
+SKIP_GPG_VERIFY="${SKIP_GPG_VERIFY:-0}"
+DEBIAN_CLOUD_KEYRING="${DEBIAN_CLOUD_KEYRING:-/usr/share/keyrings/debian-cloud-images.gpg}"
 WARP_PROXY="${WARP_PROXY:-socks5h://127.0.0.1:40000}"
 
 VM_USER="${VM_USER:-root}"
@@ -101,13 +103,24 @@ create_overlay() {
     qemu-img create -f qcow2 -F qcow2 -b "$BASE_IMG" "$OVERLAY_IMG" "$VM_DISK_SIZE"
 }
 
+ensure_runtime_dir() {
+    case "$RUNTIME_DIR" in
+        /|/tmp|/var/tmp|/run|/dev/shm)
+            echo "BLAD: RUNTIME_DIR nie moze wskazywac bezposrednio na katalog wspoldzielony (${RUNTIME_DIR}). Uzyj podkatalogu." >&2
+            exit 1
+            ;;
+    esac
+    mkdir -p "$RUNTIME_DIR"
+    chmod 700 "$RUNTIME_DIR"
+}
+
 cmd_init() {
     local local_img="${1:-}"
     require_cmd qemu-img
     require_cmd cloud-localds
 
-    mkdir -p "$VM_DIR" "$RUNTIME_DIR"
-    chmod 700 "$RUNTIME_DIR"
+    mkdir -p "$VM_DIR"
+    ensure_runtime_dir
 
     if [[ -n "$local_img" ]]; then
         if [[ ! -r "$local_img" ]]; then
@@ -125,11 +138,28 @@ cmd_init() {
         fi
         curl "${curl_args[@]}" -o "${BASE_IMG}.part" "$DEBIAN_CLOUD_URL"
         if [[ "$SKIP_SHA512_VERIFY" != "1" ]]; then
-            local base_url img_name sums_file expected_sha actual_sha
+            local base_url img_name sums_file sums_sig expected_sha actual_sha
             base_url="${DEBIAN_CLOUD_URL%/*}"
             img_name="$(basename "$DEBIAN_CLOUD_URL")"
             sums_file="${VM_DIR}/SHA512SUMS"
+            sums_sig="${VM_DIR}/SHA512SUMS.sign"
             curl "${curl_args[@]}" -o "$sums_file" "${base_url}/SHA512SUMS"
+            if [[ "$SKIP_GPG_VERIFY" != "1" ]]; then
+                if curl "${curl_args[@]}" -o "$sums_sig" "${base_url}/SHA512SUMS.sign"; then
+                    if command -v gpgv >/dev/null 2>&1 && [[ -r "$DEBIAN_CLOUD_KEYRING" ]]; then
+                        if ! gpgv --keyring "$DEBIAN_CLOUD_KEYRING" "$sums_sig" "$sums_file"; then
+                            echo "BLAD: Niepoprawny podpis GPG pliku SHA512SUMS!" >&2
+                            rm -f "${BASE_IMG}.part"
+                            exit 1
+                        fi
+                        echo "Zweryfikowano podpis GPG pliku SHA512SUMS (${DEBIAN_CLOUD_KEYRING})."
+                    else
+                        echo "UWAGA: Pominieto weryfikacje podpisu SHA512SUMS.sign (brak gpgv lub keyringu ${DEBIAN_CLOUD_KEYRING})." >&2
+                    fi
+                else
+                    echo "UWAGA: Nie udalo sie pobrac SHA512SUMS.sign; weryfikacja ograniczona do SHA512SUMS." >&2
+                fi
+            fi
             expected_sha="$(awk -v f="$img_name" '$2 == f || $2 == ("*" f) {print $1; exit}' "$sums_file")"
             if [[ -z "$expected_sha" ]]; then
                 echo "BLAD: Nie znaleziono sumy SHA512 dla ${img_name} w ${base_url}/SHA512SUMS." >&2
@@ -172,6 +202,11 @@ users:
     ssh_authorized_keys:
       - ${pubkey_line}
 package_update: false
+write_files:
+  - path: /etc/wg-gui-test-vm
+    permissions: "0644"
+    content: |
+      wg-gui-e2e-test-vm=1
 EOF
 
     cat > "$META_DATA" <<EOF
@@ -190,8 +225,7 @@ EOF
 
 cmd_start() {
     require_cmd qemu-system-x86_64
-    mkdir -p "$RUNTIME_DIR"
-    chmod 700 "$RUNTIME_DIR"
+    ensure_runtime_dir
 
     if is_running; then
         echo "VM juz dziala (PID $(cat "$PID_FILE"))."

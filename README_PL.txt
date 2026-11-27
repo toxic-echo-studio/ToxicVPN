@@ -66,7 +66,10 @@ Struktura katalogow projektu:
   Ani GUI, ani wg-gui-helper nigdy nie instaluja pakietow. Zakladka
   Diagnostyka jedynie wykrywa braki i generuje polecenia do recznego wklejenia.
 - Podzial uprawnien (Polkit vs tryb wygodny sudoers):
-  Domyslnie kazda operacja roota wymaga autoryzacji Polkit (pkexec).
+  Domyslnie kazda operacja roota wymaga autoryzacji Polkit (pkexec) z akcja
+  auth_admin (bez _keep), wiec przy wylaczonym trybie wygodnym kazde
+  uruchomienie, zatrzymanie lub przelaczenie tunelu (up/down/switch/reapply)
+  pyta o haslo administratora.
   Opcjonalny tryb wygodny (/etc/sudoers.d/wg-gui) pozwala wywolywac bez hasla
   (sudo -n) wylacznie: status, up, down, switch, reapply.
   Uwaga: w trybie wygodnym kazdy proces dzialajacy na koncie uzytkownika (w tym

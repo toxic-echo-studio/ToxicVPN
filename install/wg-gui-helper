@@ -130,10 +130,12 @@ class CmdResult:
 
 
 def _build_subproc_env() -> dict[str, str]:
-    """Gwarantuje staly, bezpieczny PATH dla podprocesow root."""
-    env = os.environ.copy()
-    env["PATH"] = "/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin"
-    return env
+    """Gwarantuje minimalne, bezpieczne srodowisko dla podprocesow root."""
+    return {
+        "PATH": "/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+    }
 
 
 def _default_cmd_runner(argv: list[str], stdin_text: Optional[str] = None) -> CmdResult:
@@ -1532,9 +1534,13 @@ class WgGuiHelper:
         if not isinstance(items, list):
             return False
 
+        kill_switch = bool(nft_meta.get("kill_switch"))
+        block_ipv6 = bool(nft_meta.get("block_ipv6", True))
+
         has_route_mark = False
         has_nat_masq = False
         has_filter_rule = False
+        has_filter_post_ks = not kill_switch
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -1590,36 +1596,61 @@ class WgGuiHelper:
                     and self._is_split_mark_value(e["match"].get("right"))
                     for e in expr
                 )
-                if matches_mark:
+                has_accept = any(isinstance(e, dict) and "accept" in e for e in expr)
+                if matches_mark and has_accept:
                     has_filter_rule = True
 
-        if not (has_route_mark and has_nat_masq and has_filter_rule):
+            elif chain == "filter_post" and kill_switch:
+                matches_mark = any(
+                    isinstance(e, dict)
+                    and isinstance(e.get("match"), dict)
+                    and e["match"].get("left") == {"meta": {"key": "mark"}}
+                    and self._is_split_mark_value(e["match"].get("right"))
+                    for e in expr
+                )
+                matches_not_oif = any(
+                    isinstance(e, dict)
+                    and isinstance(e.get("match"), dict)
+                    and e["match"].get("op") == "!="
+                    and e["match"].get("left") == {"meta": {"key": "oifname"}}
+                    and e["match"].get("right") == profile
+                    for e in expr
+                )
+                has_drop = any(isinstance(e, dict) and "drop" in e for e in expr)
+                if matches_mark and matches_not_oif and has_drop:
+                    has_filter_post_ks = True
+
+        if not (has_route_mark and has_nat_masq and has_filter_rule and has_filter_post_ks):
             return False
 
-        rt_res = self._run_cmd(["ip", "-4", "route", "show", "table", str(SPLIT_ROUTE_TABLE)])
-        if rt_res.returncode != 0:
-            return False
-        rt_lines = [ln.strip() for ln in rt_res.stdout.splitlines() if ln.strip()]
-        has_default_dev = any(
-            ln.startswith("default ") and f"dev {profile}" in ln for ln in rt_lines
-        )
-        has_blackhole = any("blackhole" in ln and "default" in ln for ln in rt_lines)
-        if not (has_default_dev and has_blackhole):
-            return False
-
-        rule_res = self._run_cmd(["ip", "-4", "rule", "show"])
-        if rule_res.returncode != 0:
-            return False
-        rule_lines = [ln.strip() for ln in rule_res.stdout.splitlines() if ln.strip()]
+        families = ("-4", "-6") if not block_ipv6 else ("-4",)
         fwmark_hex = f"0x{FWMARK_SPLIT:x}"
-        has_fwmark_rule = any(
-            (fwmark_hex in ln or f"fwmark {FWMARK_SPLIT}" in ln) and f"lookup {SPLIT_ROUTE_TABLE}" in ln
-            for ln in rule_lines
-        )
-        has_suppress_rule = any(
-            "lookup main" in ln and "suppress_prefixlength 0" in ln for ln in rule_lines
-        )
-        return has_fwmark_rule and has_suppress_rule
+        for family in families:
+            rt_res = self._run_cmd(["ip", family, "route", "show", "table", str(SPLIT_ROUTE_TABLE)])
+            if rt_res.returncode != 0:
+                return False
+            rt_lines = [ln.strip() for ln in rt_res.stdout.splitlines() if ln.strip()]
+            has_default_dev = any(
+                ln.startswith("default ") and f"dev {profile}" in ln for ln in rt_lines
+            )
+            has_blackhole = any("blackhole" in ln and "default" in ln for ln in rt_lines)
+            if not (has_default_dev and has_blackhole):
+                return False
+
+            rule_res = self._run_cmd(["ip", family, "rule", "show"])
+            if rule_res.returncode != 0:
+                return False
+            rule_lines = [ln.strip() for ln in rule_res.stdout.splitlines() if ln.strip()]
+            has_fwmark_rule = any(
+                (fwmark_hex in ln or f"fwmark {FWMARK_SPLIT}" in ln) and f"lookup {SPLIT_ROUTE_TABLE}" in ln
+                for ln in rule_lines
+            )
+            has_suppress_rule = any(
+                "lookup main" in ln and "suppress_prefixlength 0" in ln for ln in rule_lines
+            )
+            if not (has_fwmark_rule and has_suppress_rule):
+                return False
+        return True
 
     def _parse_wg_dump(self, profile: str) -> Optional[dict[str, Any]]:
         res = self._run_cmd(["wg", "show", profile, "dump"])

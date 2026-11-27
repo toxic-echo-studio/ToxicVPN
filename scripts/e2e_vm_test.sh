@@ -39,9 +39,9 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
 fi
 
 if [[ "${E2E_ALLOW_DESTRUCTIVE_VM:-0}" != "1" ]]; then
-    if ! command -v systemd-detect-virt >/dev/null 2>&1 || ! systemd-detect-virt -q; then
+    if [[ ! -f /etc/wg-gui-test-vm ]]; then
         echo "BLAD: Skrypt E2E wykonuje destrukcyjne operacje na /etc/wireguard i /etc/sudoers.d." >&2
-        echo "Uruchom wewnatrz VM albo ustaw E2E_ALLOW_DESTRUCTIVE_VM=1." >&2
+        echo "Brak znacznika dedykowanej VM testowej (/etc/wg-gui-test-vm). Uruchom w VM z worker_vm_prep.sh albo ustaw E2E_ALLOW_DESTRUCTIVE_VM=1." >&2
         exit 1
     fi
 fi
@@ -153,18 +153,81 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# Blok 3b: Negatywny test bezpieczenstwa (prefix bypass + NUL byte)
+# Blok 3b: Negatywny test bezpieczenstwa (prefix bypass + NUL + adopt + restore + kontrola pozytywna)
 # ------------------------------------------------------------------------------
-rm -f /tmp/WG_GUI_PWNED /tmp/WG_GUI_PWNED_NUL
+rm -f /tmp/WG_GUI_PWNED /tmp/WG_GUI_PWNED_NUL /tmp/WG_GUI_PWNED_ADOPT /tmp/WG_GUI_PWNED_RESTORE
 EVIL_PREF_PAYLOAD="$(python3 -c 'import json; conf="[Interface]\nPrivateKey = K=\nAddress = 10.2.0.9/32\n# WG-GUI-DISABLED-DNS: PostUp = touch /tmp/WG_GUI_PWNED\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0\n"; print(json.dumps({"is_import": True, "conf_text": conf}))')"
 EVIL_NUL_PAYLOAD="$(python3 -c 'import json; conf="[Interface]\nPrivateKey = K=\nAddress = 10.2.0.9/32\nPostU\x00p = touch /tmp/WG_GUI_PWNED_NUL\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0\n"; print(json.dumps({"is_import": True, "conf_text": conf}))')"
-if ! PKEXEC_UID="$TEST_UID" "$HELPER" save evil-pref >/dev/null 2>&1 <<<"$EVIL_PREF_PAYLOAD" && \
-   ! PKEXEC_UID="$TEST_UID" "$HELPER" save evil-nul >/dev/null 2>&1 <<<"$EVIL_NUL_PAYLOAD" && \
+OUT_PREF="$(PKEXEC_UID="$TEST_UID" "$HELPER" save evil-pref 2>&1 <<<"$EVIL_PREF_PAYLOAD" || true)"
+OUT_NUL="$(PKEXEC_UID="$TEST_UID" "$HELPER" save evil-nul 2>&1 <<<"$EVIL_NUL_PAYLOAD" || true)"
+
+# Kontrola pozytywna: import profilu dual-stack DNS musi przejsc i dac sie usunac
+GOOD_DUAL_PAYLOAD="$(python3 -c 'import json; conf="[Interface]\nPrivateKey = K=\nAddress = 10.2.0.9/32, fd00::9/128\nDNS = 10.2.0.1, 2001:db8::1\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0, ::/0\n"; print(json.dumps({"is_import": True, "conf_text": conf}))')"
+OUT_GOOD="$(PKEXEC_UID="$TEST_UID" "$HELPER" save good-dual-ctrl 2>&1 <<<"$GOOD_DUAL_PAYLOAD" || true)"
+PKEXEC_UID="$TEST_UID" "$HELPER" delete good-dual-ctrl >/dev/null 2>&1 || true
+
+# Sciezka adopt import z pliku na dysku
+cat > /etc/wireguard/evil-adopt.conf <<'EOF'
+[Interface]
+PrivateKey = K=
+Address = 10.2.0.9/32
+# WG-GUI-DISABLED-DNS: PostUp = touch /tmp/WG_GUI_PWNED_ADOPT
+[Peer]
+PublicKey = P=
+AllowedIPs = 0.0.0.0/0
+EOF
+chmod 600 /etc/wireguard/evil-adopt.conf
+OUT_ADOPT="$(PKEXEC_UID="$TEST_UID" "$HELPER" adopt import evil-adopt 2>&1 <<<"{\"source_filename\": \"evil-adopt.conf\"}" || true)"
+rm -f /etc/wireguard/evil-adopt.conf
+
+# Sciezka restore (traversal w nazwie backupu + zlosliwa zawartosc backupu)
+cp -a /var/lib/wg-gui/manifest.json /tmp/wg-gui-manifest-bak.json
+cat > /etc/wireguard/proton-pl-102.conf.VPNbak99 <<'EOF'
+[Interface]
+PrivateKey = K=
+Address = 10.2.0.2/32
+# WG-GUI-DISABLED-DNS: PostUp = touch /tmp/WG_GUI_PWNED_RESTORE
+[Peer]
+PublicKey = P=
+AllowedIPs = 0.0.0.0/0
+EOF
+chmod 600 /etc/wireguard/proton-pl-102.conf.VPNbak99
+python3 - <<'PYEOF'
+import json
+from pathlib import Path
+p = Path("/var/lib/wg-gui/manifest.json")
+d = json.loads(p.read_text(encoding="utf-8"))
+d["entries"].append({"step_id": 998, "profile": "proton-pl-102", "backup_file": "proton-pl-102.conf.VPNbak99"})
+d["entries"].append({"step_id": 999, "profile": "proton-pl-102", "backup_file": "../evil"})
+p.write_text(json.dumps(d), encoding="utf-8")
+PYEOF
+OUT_REST_CONT="$(PKEXEC_UID="$TEST_UID" "$HELPER" restore proton-pl-102 step 998 2>&1 || true)"
+OUT_REST_TRAV="$(PKEXEC_UID="$TEST_UID" "$HELPER" restore proton-pl-102 step 999 2>&1 || true)"
+mv -f /tmp/wg-gui-manifest-bak.json /var/lib/wg-gui/manifest.json
+chown "root:${TEST_USER}" /var/lib/wg-gui/manifest.json
+chmod 640 /var/lib/wg-gui/manifest.json
+rm -f /etc/wireguard/proton-pl-102.conf.VPNbak99
+
+if python3 -c '
+import json, sys
+p = json.loads(sys.argv[1])
+n = json.loads(sys.argv[2])
+g = json.loads(sys.argv[3])
+a = json.loads(sys.argv[4])
+rc = json.loads(sys.argv[5])
+rt = json.loads(sys.argv[6])
+assert p["ok"] is False and p["error_code"] == "FORBIDDEN_DIRECTIVE", p
+assert n["ok"] is False and n["error_code"] == "FORBIDDEN_DIRECTIVE", n
+assert g["ok"] is True, g
+assert a["ok"] is False and a["error_code"] == "FORBIDDEN_DIRECTIVE", a
+assert rc["ok"] is False and rc["error_code"] == "FORBIDDEN_DIRECTIVE", rc
+assert rt["ok"] is False and rt["error_code"] == "INVALID_ARGS", rt
+' "$OUT_PREF" "$OUT_NUL" "$OUT_GOOD" "$OUT_ADOPT" "$OUT_REST_CONT" "$OUT_REST_TRAV" && \
    [[ ! -e /etc/wireguard/evil-pref.conf && ! -e /etc/wireguard/evil-nul.conf ]] && \
-   [[ ! -e /tmp/WG_GUI_PWNED && ! -e /tmp/WG_GUI_PWNED_NUL ]]; then
-    pass "E2E_3b_security_rejects_bypass" "odrzucono prefix bypass (# WG-GUI-DISABLED-DNS: PostUp) i bajt NUL"
+   [[ ! -e /tmp/WG_GUI_PWNED && ! -e /tmp/WG_GUI_PWNED_NUL && ! -e /tmp/WG_GUI_PWNED_ADOPT && ! -e /tmp/WG_GUI_PWNED_RESTORE ]]; then
+    pass "E2E_3b_security_rejects_bypass" "odrzucono FORBIDDEN_DIRECTIVE (save prefix, NUL, adopt, restore), traversal INVALID_ARGS oraz przeszla kontrola pozytywna dual-stack"
 else
-    fail "E2E_3b_security_rejects_bypass" "helper nie odrzucil payloadu RCE!"
+    fail "E2E_3b_security_rejects_bypass" "blad walidacji E2E_3b: pref=${OUT_PREF} nul=${OUT_NUL} good=${OUT_GOOD} adopt=${OUT_ADOPT} rc=${OUT_REST_CONT} rt=${OUT_REST_TRAV}"
 fi
 
 # ------------------------------------------------------------------------------

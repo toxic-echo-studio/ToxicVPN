@@ -66,7 +66,9 @@ Project directory layout:
   Neither the GUI nor wg-gui-helper ever invokes apt or dpkg. The Diagnostics
   tab only reports missing packages and renders copyable commands.
 - Privilege separation (Polkit vs optional sudoers convenient mode):
-  By default, every privileged operation requires Polkit (pkexec).
+  By default, every privileged operation requires Polkit (pkexec) using
+  auth_admin (without _keep), so when convenient mode is disabled every
+  up, down, switch, and reapply action prompts for the administrator password.
   Optional convenient mode (/etc/sudoers.d/wg-gui) allows passwordless sudo -n
   only for: status, up, down, switch, reapply.
   Note: when convenient mode is enabled, any process under your user account

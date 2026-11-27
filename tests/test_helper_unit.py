@@ -79,7 +79,9 @@ class FakeRunner:
         self.ip4_rules_has_split = False
         self.ip6_rules_has_split = False
         self.ip4_rules: list[str] = []
+        self.ip6_rules: list[str] = []
         self.table_51825_routes: list[str] = []
+        self.table_51825_routes_v6: list[str] = []
 
     def __call__(self, argv: list[str], stdin_text: Optional[str] = None) -> Any:
         self.calls.append((list(argv), stdin_text))
@@ -90,6 +92,8 @@ class FakeRunner:
 
         if argv == ["ip", "-4", "route", "show", "table", "51825"]:
             return self.mod.CmdResult(0, "\n".join(self.table_51825_routes) + ("\n" if self.table_51825_routes else ""), "")
+        if argv == ["ip", "-6", "route", "show", "table", "51825"]:
+            return self.mod.CmdResult(0, "\n".join(self.table_51825_routes_v6) + ("\n" if self.table_51825_routes_v6 else ""), "")
         if argv[:4] == ["ip", "-4", "route", "replace"] and "51825" in argv:
             if "blackhole" in argv:
                 self.table_51825_routes.append("blackhole default metric 1000")
@@ -97,8 +101,18 @@ class FakeRunner:
                 dev = argv[argv.index("dev") + 1]
                 self.table_51825_routes.append(f"default dev {dev} metric 100")
             return self.mod.CmdResult(0, "", "")
+        if argv[:4] == ["ip", "-6", "route", "replace"] and "51825" in argv:
+            if "blackhole" in argv:
+                self.table_51825_routes_v6.append("blackhole default metric 1000")
+            elif "dev" in argv:
+                dev = argv[argv.index("dev") + 1]
+                self.table_51825_routes_v6.append(f"default dev {dev} metric 100")
+            return self.mod.CmdResult(0, "", "")
         if argv == ["ip", "-4", "route", "flush", "table", "51825"]:
             self.table_51825_routes.clear()
+            return self.mod.CmdResult(0, "", "")
+        if argv == ["ip", "-6", "route", "flush", "table", "51825"]:
+            self.table_51825_routes_v6.clear()
             return self.mod.CmdResult(0, "", "")
         if argv[:4] == ["ip", "-4", "route", "show"]:
             return self.mod.CmdResult(0, "default via 192.168.1.1 dev enp2s0 proto dhcp metric 100\n", "")
@@ -137,12 +151,19 @@ class FakeRunner:
             return self.mod.CmdResult(2, "", "RTNETLINK answers: No such file or directory")
 
         if argv[:3] == ["ip", "-6", "rule"] and argv[3] == "show":
+            if self.ip6_rules:
+                return self.mod.CmdResult(0, "0:\tfrom all lookup local\n" + "\n".join(self.ip6_rules) + "\n", "")
             out = "100:\tfrom all fwmark 0x100 lookup main\n" if self.ip6_rules_has_split else "0:\tfrom all lookup local\n"
             return self.mod.CmdResult(0, out, "")
         if argv[:4] == ["ip", "-6", "rule", "add"]:
             self.ip6_rules_has_split = True
+            pref = argv[argv.index("pref") + 1] if "pref" in argv else "100"
+            desc = " ".join(argv[4 : argv.index("pref")] if "pref" in argv else argv[4:])
+            self.ip6_rules.append(f"{pref}:\t{desc}")
             return self.mod.CmdResult(0, "", "")
         if argv[:4] == ["ip", "-6", "rule", "del"]:
+            if self.ip6_rules:
+                self.ip6_rules.clear()
             if self.ip6_rules_has_split:
                 self.ip6_rules_has_split = False
                 return self.mod.CmdResult(0, "", "")
@@ -656,11 +677,14 @@ class TestHelperUnit(HelperTestBase):
     def test_default_cmd_runner_missing_binary_and_lock_does_not_mask_oserror(self) -> None:
         from unittest import mock
 
-        with mock.patch.dict("os.environ", {"PATH": "/tmp/attacker_bin:/usr/bin"}):
+        with mock.patch.dict("os.environ", {"PATH": "/tmp/attacker_bin:/usr/bin", "LD_PRELOAD": "/tmp/evil.so", "FOO_TEST": "bar"}, clear=True):
             sub_env = self.mod._build_subproc_env()
+        self.assertEqual(set(sub_env.keys()), {"PATH", "LANG", "LC_ALL"})
         self.assertNotIn("/tmp/attacker_bin", sub_env["PATH"].split(":"))
         self.assertIn("/usr/sbin", sub_env["PATH"].split(":"))
         self.assertIn("/sbin", sub_env["PATH"].split(":"))
+        self.assertEqual(sub_env["LANG"], "C")
+        self.assertEqual(sub_env["LC_ALL"], "C")
 
         res = self.mod._default_cmd_runner(["nonexistent-binary-wg-gui-test-12345"])
         self.assertEqual(res.returncode, 127)
@@ -850,6 +874,17 @@ class TestHelperUnit(HelperTestBase):
                             ],
                         }
                     },
+                    {
+                        "rule": {
+                            "chain": "filter_post",
+                            "handle": 13,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"match": {"op": "!=", "left": {"meta": {"key": "oifname"}}, "right": "proton-pl"}},
+                                {"drop": None},
+                            ],
+                        }
+                    },
                 ]
             }
         )
@@ -857,8 +892,117 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(rc_ok, 0)
         self.assertTrue(resp_ok["data"]["split_routing_ok"])
 
-        # Falszywy pozytyw: samo meta mark 0xca6c accept z handle 256 bez regul split -> split_routing_ok=False
+        # Falszywy pozytyw: filter_out z samym reject bez accept -> split_routing_ok=False
         saved_json = self.runner.nft_table_json
+        self.runner.nft_table_json = json.dumps(
+            {
+                "nftables": [
+                    {
+                        "table": {
+                            "family": "inet",
+                            "name": "wg_gui",
+                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "route_out",
+                            "handle": 10,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "skgid"}}, "right": 987}},
+                                {"mangle": {"key": {"meta": {"key": "mark"}}, "value": 256}},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "filter_out",
+                            "handle": 11,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"reject": {"type": "icmpx", "expr": "admin-prohibited"}},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "nat_post",
+                            "handle": 12,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"match": {"left": {"meta": {"key": "oifname"}}, "right": "proton-pl"}},
+                                {"masquerade": None},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "filter_post",
+                            "handle": 13,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"match": {"op": "!=", "left": {"meta": {"key": "oifname"}}, "right": "proton-pl"}},
+                                {"drop": None},
+                            ],
+                        }
+                    },
+                ]
+            }
+        )
+        rc_rej, resp_rej = self.helper.dispatch(["status"])
+        self.assertEqual(rc_rej, 0)
+        self.assertFalse(resp_rej["data"]["split_routing_ok"])
+
+        # Brak reguly drop w filter_post przy ks=1 -> split_routing_ok=False
+        self.runner.nft_table_json = json.dumps(
+            {
+                "nftables": [
+                    {
+                        "table": {
+                            "family": "inet",
+                            "name": "wg_gui",
+                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "route_out",
+                            "handle": 10,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "skgid"}}, "right": 987}},
+                                {"mangle": {"key": {"meta": {"key": "mark"}}, "value": 256}},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "filter_out",
+                            "handle": 11,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"accept": None},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "nat_post",
+                            "handle": 12,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"match": {"left": {"meta": {"key": "oifname"}}, "right": "proton-pl"}},
+                                {"masquerade": None},
+                            ],
+                        }
+                    },
+                ]
+            }
+        )
+        rc_nofp, resp_nofp = self.helper.dispatch(["status"])
+        self.assertEqual(rc_nofp, 0)
+        self.assertFalse(resp_nofp["data"]["split_routing_ok"])
+
+        # Falszywy pozytyw: samo meta mark 0xca6c accept z handle 256 bez regul split -> split_routing_ok=False
         self.runner.nft_table_json = json.dumps(
             {
                 "nftables": [
@@ -921,6 +1065,74 @@ class TestHelperUnit(HelperTestBase):
         )
         self.helper.dispatch(["hook-down", "proton-pl"])
         self.assertTrue(any(argv == ["ip", "-6", "route", "flush", "table", "51825"] for argv, _ in self.runner.calls))
+
+    def test_status_split_routing_checks_ipv6_when_block_ipv6_false(self) -> None:
+        self._import_proton("proton-pl", {"split_mode": "only_in_tunnel", "block_ipv6": False, "block_ipv6_global": False})
+        self._add_sys_iface("proton-pl", is_wg=True)
+        self.helper.dispatch(["hook-up", "proton-pl"])
+        self.runner.nft_table_json = json.dumps(
+            {
+                "nftables": [
+                    {
+                        "table": {
+                            "family": "inet",
+                            "name": "wg_gui",
+                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=0",
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "route_out",
+                            "handle": 10,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "skgid"}}, "right": 987}},
+                                {"mangle": {"key": {"meta": {"key": "mark"}}, "value": 256}},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "filter_out",
+                            "handle": 11,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"accept": None},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "nat_post",
+                            "handle": 12,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"match": {"left": {"meta": {"key": "oifname"}}, "right": "proton-pl"}},
+                                {"masquerade": None},
+                            ],
+                        }
+                    },
+                    {
+                        "rule": {
+                            "chain": "filter_post",
+                            "handle": 13,
+                            "expr": [
+                                {"match": {"left": {"meta": {"key": "mark"}}, "right": 256}},
+                                {"match": {"op": "!=", "left": {"meta": {"key": "oifname"}}, "right": "proton-pl"}},
+                                {"drop": None},
+                            ],
+                        }
+                    },
+                ]
+            }
+        )
+        rc_ok, resp_ok = self.helper.dispatch(["status"])
+        self.assertEqual(rc_ok, 0)
+        self.assertTrue(resp_ok["data"]["split_routing_ok"])
+
+        self.runner.table_51825_routes_v6 = ["default dev proton-pl metric 100"]
+        rc_bad, resp_bad = self.helper.dispatch(["status"])
+        self.assertEqual(rc_bad, 0)
+        self.assertFalse(resp_bad["data"]["split_routing_ok"])
 
 
 if __name__ == "__main__":
