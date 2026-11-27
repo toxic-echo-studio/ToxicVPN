@@ -9,6 +9,7 @@
   "common.no": "Nie",
   "common.polkit_cancelled": "Anulowano uwierzytelnienie Polkit.",
   "about.title": "O programie - ToxicVPN",
+  "about.version": "Wersja {version}",
   "about.by": "by",
   "action.turn_on": "Włącz VPN",
   "action.turn_off": "Wyłącz VPN",

@@ -9,6 +9,7 @@
   "common.no": "No",
   "common.polkit_cancelled": "Polkit authentication cancelled.",
   "about.title": "About - ToxicVPN",
+  "about.version": "Version {version}",
   "about.by": "by",
   "action.turn_on": "Connect VPN",
   "action.turn_off": "Disconnect VPN",
