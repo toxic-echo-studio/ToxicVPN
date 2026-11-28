@@ -841,10 +841,11 @@ def build_nft_script(
         # Wariant B: tylko wybrane aplikacje (wg-split) w tunelu
         if split_gid is None:
             raise HelperError("SPLIT_GROUP_MISSING", "Brak GID grupy wg-split.")
-        route_rules.append(f'oifname != "lo" meta skgid {int(split_gid)} meta mark set 0x{FWMARK_SPLIT:x} return')
-        # Zaszyfrowane pakiety wychodzace z gniazda WG zachowuja skb->mark=0x100 (ten sam netns);
-        # przelaczenie na FWMARK_WG_QUICK kieruje je przez WAN i zapobiega petli w tabeli 51825.
-        route_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} meta mark set 0x{FWMARK_WG_QUICK:x}")
+        # Zaszyfrowane pakiety wychodzace z gniazda WG zachowuja skb->mark=0x100 oraz skb->sk
+        # (ten sam netns w skb_scrub_packet); dlatego najpierw przejmujemy mark 0x100
+        # i przelaczamy go na FWMARK_WG_QUICK przed dopasowaniem meta skgid.
+        route_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} meta mark set 0x{FWMARK_WG_QUICK:x} return")
+        route_rules.append(f'oifname != "lo" meta skgid {int(split_gid)} meta mark set 0x{FWMARK_SPLIT:x}')
         if tunnel_dns:
             tdns = validate_ipv4(tunnel_dns, "tunnel_dns")
             nat_out_rules.append(
