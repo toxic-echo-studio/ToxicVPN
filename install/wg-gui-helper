@@ -761,6 +761,7 @@ def build_nft_script(
     split_gid: Optional[int],
     router_dns: Optional[str],
     tunnel_dns: Optional[str],
+    wg_endpoints: Optional[list[tuple[str, int]]] = None,
 ) -> str:
     """Generuje kompletny atomowy skrypt nft -f - dla Wariantu A i Wariantu B."""
     iface = validate_iface_name(profile)
@@ -841,10 +842,18 @@ def build_nft_script(
         # Wariant B: tylko wybrane aplikacje (wg-split) w tunelu
         if split_gid is None:
             raise HelperError("SPLIT_GROUP_MISSING", "Brak GID grupy wg-split.")
-        # Zaszyfrowane pakiety wychodzace z gniazda WG zachowuja skb->mark=0x100 oraz skb->sk
-        # (ten sam netns w skb_scrub_packet); dlatego najpierw przejmujemy mark 0x100
-        # i przelaczamy go na FWMARK_WG_QUICK przed dopasowaniem meta skgid.
-        route_rules.append(f"meta mark 0x{FWMARK_SPLIT:x} meta mark set 0x{FWMARK_WG_QUICK:x} return")
+        # Zaszyfrowane pakiety wychodzace z gniazda WG do endpointu zachowuja skb->sk
+        # (ten sam netns w skb_scrub_packet) przy wyzerowanym skb->mark.
+        # Wczesne dopasowanie endpointu przelacza je na FWMARK_WG_QUICK przed meta skgid.
+        for ep_ip, ep_port in wg_endpoints or ():
+            try:
+                addr_obj = ipaddress.ip_address(ep_ip)
+            except ValueError:
+                continue
+            proto_kw = "ip6" if addr_obj.version == 6 else "ip"
+            route_rules.append(
+                f"{proto_kw} daddr {addr_obj} udp dport {int(ep_port)} meta mark set 0x{FWMARK_WG_QUICK:x} return"
+            )
         route_rules.append(f'oifname != "lo" meta skgid {int(split_gid)} meta mark set 0x{FWMARK_SPLIT:x}')
         if tunnel_dns:
             tdns = validate_ipv4(tunnel_dns, "tunnel_dns")
@@ -1318,6 +1327,58 @@ class WgGuiHelper:
                             if found:
                                 return found
         return None
+
+    def _get_wg_endpoints(self, profile: str) -> list[tuple[str, int]]:
+        """Zwraca liste par (ip, port) endpointow WG z runtime lub pliku .conf."""
+        endpoints: list[tuple[str, int]] = []
+        seen: set[tuple[str, int]] = set()
+
+        def _add_ep(raw_ep: str) -> None:
+            val = raw_ep.strip()
+            if not val or val == "(none)":
+                return
+            host = ""
+            port_str = ""
+            if val.startswith("[") and "]:" in val:
+                host, port_str = val[1:].split("]:", 1)
+            elif ":" in val:
+                host, port_str = val.rsplit(":", 1)
+            if not host or not port_str:
+                return
+            try:
+                ip_str = str(ipaddress.ip_address(host))
+                port = int(port_str)
+            except ValueError:
+                return
+            if not (1 <= port <= 65535):
+                return
+            pair = (ip_str, port)
+            if pair not in seen:
+                seen.add(pair)
+                endpoints.append(pair)
+
+        if (self.env.sys_class_net / profile).exists():
+            res = self._run_cmd(["wg", "show", profile, "endpoints"])
+            if res.returncode == 0:
+                for line in res.stdout.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 2:
+                        _add_ep(parts[1])
+
+        if not endpoints:
+            conf_path = self.env.wg_dir / f"{profile}.conf"
+            if conf_path.exists():
+                with contextlib.suppress(HelperError):
+                    raw = safe_read_root_file(conf_path, self.env)
+                    for line in raw.splitlines():
+                        stripped = line.strip()
+                        if not stripped or stripped.startswith("#") or stripped.startswith(";") or "=" not in stripped:
+                            continue
+                        k, v = stripped.split("=", 1)
+                        if k.strip().lower() == "endpoint":
+                            _add_ep(v.split("#", 1)[0].split(";", 1)[0].strip())
+
+        return endpoints
 
     def _set_rp_filter_loose(self, dev: str) -> None:
         iface = validate_iface_name(dev)
@@ -1852,6 +1913,7 @@ class WgGuiHelper:
         wan_dev, gateway = self._detect_wan_and_gateway()
         tunnel_dns = self._resolve_tunnel_dns(profile, settings)
         router_dns: Optional[str] = None
+        wg_endpoints: list[tuple[str, int]] = []
         warnings: list[str] = []
 
         if split_mode == "exclude":
@@ -1873,6 +1935,7 @@ class WgGuiHelper:
                         "INTERNAL_ERROR",
                         f"Blad ustawienia fwmark 0x{FWMARK_WG_QUICK:x} na {profile}: {fw_res.stderr.strip()}",
                     )
+            wg_endpoints = self._get_wg_endpoints(profile)
 
         # Idempotentnosc przy ponownym reapply / sprzataniu po przerwaniu: najpierw usun wlasny stan
         if self.env.split_routing_state_file.exists():
@@ -1888,6 +1951,7 @@ class WgGuiHelper:
             split_gid=split_gid,
             router_dns=router_dns,
             tunnel_dns=tunnel_dns,
+            wg_endpoints=wg_endpoints,
         )
 
         nft_res = self._run_cmd(["nft", "-f", "-"], stdin_text=nft_script)

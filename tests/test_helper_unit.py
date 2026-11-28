@@ -447,10 +447,11 @@ class TestHelperUnit(HelperTestBase):
         rc_only, _ = self.helper.dispatch(["hook-up", "proton-pl"])
         self.assertEqual(rc_only, 0)
         s_only = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin][-1]
-        self.assertIn('meta mark 0x100 meta mark set 0xca6c return', s_only)
+        self.assertIn("udp dport ", s_only)
+        self.assertIn("meta mark set 0xca6c return", s_only)
         self.assertIn('oifname != "lo" meta skgid 987 meta mark set 0x100', s_only)
         self.assertLess(
-            s_only.index('meta mark 0x100 meta mark set 0xca6c return'),
+            s_only.index("meta mark set 0xca6c return"),
             s_only.index('oifname != "lo" meta skgid 987 meta mark set 0x100'),
         )
         self.assertIn('meta mark 0x100 meta nfproto ipv4 accept', s_only)
