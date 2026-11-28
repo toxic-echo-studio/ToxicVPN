@@ -43,6 +43,7 @@ class SplitTunnelView(Gtk.ScrolledWindow):
         self._profile_name: Optional[str] = None
         self._profile_meta: Optional[dict[str, Any]] = None
         self._can_modify = True
+        self._selected_desktop_icon: Optional[str] = None
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         root.set_margin_start(12)
@@ -121,10 +122,16 @@ class SplitTunnelView(Gtk.ScrolledWindow):
         # Generator skrotow .desktop
         desk_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         desk_card.get_style_context().add_class("panel-card")
-        desk_title = Gtk.Label(label=t("split.desktop_title"))
-        desk_title.set_xalign(0.0)
-        desk_title.get_style_context().add_class("section-title")
-        desk_card.pack_start(desk_title, False, False, 0)
+        desk_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.desk_title = Gtk.Label(label=t("split.desktop_title"))
+        self.desk_title.set_xalign(0.0)
+        self.desk_title.get_style_context().add_class("section-title")
+        desk_hdr.pack_start(self.desk_title, True, True, 0)
+        self.btn_pick_app = Gtk.Button(label=t("split.btn_pick_app"))
+        self.btn_pick_app.get_style_context().add_class("btn-subtle")
+        self.btn_pick_app.connect("clicked", self._on_pick_app)
+        desk_hdr.pack_end(self.btn_pick_app, False, False, 0)
+        desk_card.pack_start(desk_hdr, False, False, 0)
 
         grid = Gtk.Grid(column_spacing=8, row_spacing=6)
         grid.attach(Gtk.Label(label=t("split.desktop_name_label"), xalign=0.0), 0, 0, 1, 1)
@@ -186,6 +193,7 @@ class SplitTunnelView(Gtk.ScrolledWindow):
         for w in (self.rb_off, self.rb_exclude, self.rb_only, self.btn_save_split):
             w.set_sensitive(allow_split)
         self.entry_fallback_dns.set_sensitive(allow_split and self.rb_exclude.get_active())
+        self._update_desktop_section_title()
 
     def _current_split_mode(self) -> str:
         if self.rb_exclude.get_active():
@@ -194,10 +202,20 @@ class SplitTunnelView(Gtk.ScrolledWindow):
             return "only_in_tunnel"
         return "off"
 
+    def _update_desktop_section_title(self) -> None:
+        mode = self._current_split_mode()
+        if mode == "exclude":
+            self.desk_title.set_text(t("split.desktop_title_exclude"))
+        elif mode == "only_in_tunnel":
+            self.desk_title.set_text(t("split.desktop_title_only"))
+        else:
+            self.desk_title.set_text(t("split.desktop_title"))
+
     def _on_mode_changed(self, _rb: Gtk.RadioButton) -> None:
         self.entry_fallback_dns.set_sensitive(
             self.rb_exclude.get_sensitive() and self.rb_exclude.get_active()
         )
+        self._update_desktop_section_title()
 
     def _on_save_split(self, _btn: Gtk.Button) -> None:
         if not self._profile_name or not self._profile_meta:
@@ -271,6 +289,85 @@ class SplitTunnelView(Gtk.ScrolledWindow):
         except OSError as exc:
             self.on_notify(t("split.launch_error", error=exc))
 
+    def _on_pick_app(self, _btn: Gtk.Button) -> None:
+        apps = desktop_gen.list_installed_applications()
+        dlg = Gtk.Dialog(
+            title=t("split.picker_title"),
+            transient_for=self.parent_window,
+            modal=True,
+        )
+        dlg.set_default_size(500, 420)
+        dlg.add_button(t("common.cancel"), Gtk.ResponseType.CANCEL)
+        btn_ok = dlg.add_button(t("split.picker_select"), Gtk.ResponseType.OK)
+        btn_ok.get_style_context().add_class("btn-primary")
+
+        box = dlg.get_content_area()
+        box.set_spacing(8)
+        box.set_margin_start(12)
+        box.set_margin_end(12)
+        box.set_margin_top(10)
+        box.set_margin_bottom(10)
+
+        search = Gtk.SearchEntry()
+        search.set_placeholder_text(t("split.picker_search_placeholder"))
+        box.pack_start(search, False, False, 0)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        listbox = Gtk.ListBox()
+        listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        scroll.add(listbox)
+        box.pack_start(scroll, True, True, 0)
+
+        empty_lbl = Gtk.Label(label=t("split.picker_empty"))
+        empty_lbl.get_style_context().add_class("dim-label")
+        listbox.set_placeholder(empty_lbl)
+
+        for app in apps:
+            row = Gtk.ListBoxRow()
+            row._app_data = app  # type: ignore[attr-defined]
+            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            hbox.set_margin_start(6)
+            hbox.set_margin_end(6)
+            hbox.set_margin_top(4)
+            hbox.set_margin_bottom(4)
+            title_lbl = Gtk.Label(label=app["name"], xalign=0.0)
+            cmd_lbl = Gtk.Label(label=app["cmd"], xalign=1.0)
+            cmd_lbl.get_style_context().add_class("dim-label")
+            hbox.pack_start(title_lbl, True, True, 0)
+            hbox.pack_end(cmd_lbl, False, False, 0)
+            row.add(hbox)
+            listbox.add(row)
+
+        def _filter_fn(row: Gtk.ListBoxRow) -> bool:
+            q = search.get_text().strip().lower()
+            if not q:
+                return True
+            app_data = getattr(row, "_app_data", {})
+            return q in app_data.get("name", "").lower() or q in app_data.get("cmd", "").lower()
+
+        listbox.set_filter_func(_filter_fn)
+        search.connect("search-changed", lambda _e: listbox.invalidate_filter())
+        listbox.connect("row-activated", lambda _lb, _r: dlg.response(Gtk.ResponseType.OK))
+
+        dlg.show_all()
+        resp = dlg.run()
+        selected_row = listbox.get_selected_row()
+        selected_app = getattr(selected_row, "_app_data", None) if selected_row is not None else None
+        dlg.destroy()
+
+        if resp == Gtk.ResponseType.OK and isinstance(selected_app, dict):
+            self.entry_desk_name.set_text(selected_app["name"])
+            self.entry_desk_cmd.set_text(selected_app["cmd"])
+            self._selected_desktop_icon = selected_app.get("icon") or "network-vpn"
+            try:
+                parsed_cmd = shlex.split(selected_app["cmd"])
+            except ValueError:
+                parsed_cmd = []
+            if desktop_gen.is_browser_command(parsed_cmd):
+                self.chk_browser_prof.set_active(True)
+
     def _on_create_desktop(self, _btn: Gtk.Button) -> None:
         name = self.entry_desk_name.get_text().strip()
         raw_cmd = self.entry_desk_cmd.get_text().strip()
@@ -294,8 +391,10 @@ class SplitTunnelView(Gtk.ScrolledWindow):
             cmd_args,
             split_mode=mode,
             split_run_path=split_run,
+            icon=self._selected_desktop_icon or "network-vpn",
             browser_profile=bprof or None,
         )
+        self._selected_desktop_icon = None
         self.on_notify(t("split.desktop_created", filename=path.name))
         self._refresh_desktop_list()
 
@@ -318,8 +417,27 @@ class SplitTunnelView(Gtk.ScrolledWindow):
                 del_btn.get_style_context().add_class("btn-subtle")
                 del_btn.connect("clicked", lambda _b, s=item["slug"]: self._on_remove_desktop(s))
                 row.pack_end(del_btn, False, False, 0)
+                if item.get("exec"):
+                    run_btn = Gtk.Button(label=t("split.btn_run_entry"))
+                    run_btn.get_style_context().add_class("btn-subtle")
+                    run_btn.connect("clicked", lambda _b, cmd=item["exec"]: self._on_run_desktop_entry(cmd))
+                    row.pack_end(run_btn, False, False, 0)
                 self.desktops_box.pack_start(row, False, False, 0)
         self.desktops_box.show_all()
+
+    def _on_run_desktop_entry(self, exec_line: str) -> None:
+        try:
+            cmd_args = shlex.split(exec_line)
+        except ValueError as exc:
+            self.on_notify(t("split.cmd_syntax_error", error=exc))
+            return
+        if not cmd_args:
+            return
+        try:
+            subprocess.Popen(cmd_args, start_new_session=True)
+            self.on_notify(t("split.launched", flag=cmd_args[1] if len(cmd_args) > 1 else "wg-split", exe=cmd_args[-1]))
+        except OSError as exc:
+            self.on_notify(t("split.launch_error", error=exc))
 
     def _on_remove_desktop(self, slug: str) -> None:
         if desktop_gen.remove_desktop_entry(slug):

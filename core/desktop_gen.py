@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -382,3 +383,120 @@ def remove_app_desktop_shortcut(
             target.unlink()
             removed = True
     return removed
+
+
+_DESKTOP_FIELD_CODES = frozenset(
+    {"%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%i", "%c", "%k", "%v", "%m"}
+)
+_BROWSER_TOKENS = ("firefox", "librewolf", "waterfox", "chrom", "brave", "vivaldi", "edge", "opera")
+
+
+def is_browser_command(cmd_args: list[str]) -> bool:
+    """Sprawdza, czy komenda dotyczy przegladarki wymagajacej osobnego profilu."""
+    if not cmd_args:
+        return False
+    exe = os.path.basename(cmd_args[0]).lower()
+    return any(tok in exe for tok in _BROWSER_TOKENS)
+
+
+def clean_desktop_exec(raw_exec: str) -> str:
+    """Usuwa kody pol FreeDesktop (%u, %F itp.) z linii Exec= pliku .desktop."""
+    stripped = raw_exec.strip()
+    if not stripped:
+        return ""
+    try:
+        tokens = shlex.split(stripped)
+    except ValueError:
+        tokens = stripped.split()
+
+    cleaned: list[str] = []
+    for tok in tokens:
+        if tok in _DESKTOP_FIELD_CODES:
+            continue
+        cleaned.append(tok.replace("%%", "%"))
+    return shlex.join(cleaned)
+
+
+def list_installed_applications(
+    search_dirs: Optional[list[Path]] = None,
+) -> list[dict[str, str]]:
+    """Skanuje zainstalowane pliki .desktop (Type=Application) do wyboru w Split Tunnelingu."""
+    dirs = search_dirs if search_dirs is not None else [
+        DEFAULT_APPLICATIONS_DIR,
+        Path("/usr/local/share/applications"),
+        Path("/usr/share/applications"),
+    ]
+    seen_ids: set[str] = set()
+    apps: list[dict[str, str]] = []
+
+    for base_dir in dirs:
+        if not base_dir.is_dir():
+            continue
+        try:
+            paths = sorted(base_dir.glob("*.desktop"), key=lambda p: p.name)
+        except OSError:
+            continue
+        for path in paths:
+            fname = path.name
+            if fname.startswith(DESKTOP_PREFIX) or fname in (
+                APP_DESKTOP_FILENAME,
+                LEGACY_APP_DESKTOP_FILENAME,
+            ):
+                continue
+            if fname in seen_ids:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+
+            in_main = False
+            entry_type = ""
+            name = ""
+            exec_raw = ""
+            icon = ""
+            no_display = False
+            hidden = False
+
+            for line in text.splitlines():
+                s = line.strip()
+                if not s or s.startswith("#"):
+                    continue
+                if s.startswith("[") and s.endswith("]"):
+                    in_main = (s == "[Desktop Entry]")
+                    continue
+                if not in_main or "=" not in s:
+                    continue
+                key, val = s.split("=", 1)
+                key = key.strip()
+                val = val.strip()
+                if key == "Type":
+                    entry_type = val
+                elif key == "Name" and not name:
+                    name = val
+                elif key == "Exec" and not exec_raw:
+                    exec_raw = val
+                elif key == "Icon" and not icon:
+                    icon = val
+                elif key == "NoDisplay":
+                    no_display = val.lower() == "true"
+                elif key == "Hidden":
+                    hidden = val.lower() == "true"
+
+            if entry_type != "Application" or no_display or hidden or not name or not exec_raw:
+                continue
+            cmd = clean_desktop_exec(exec_raw)
+            if not cmd:
+                continue
+            seen_ids.add(fname)
+            apps.append(
+                {
+                    "desktop_id": fname,
+                    "name": name,
+                    "cmd": cmd,
+                    "icon": icon or "network-vpn",
+                }
+            )
+
+    apps.sort(key=lambda item: item["name"].lower())
+    return apps

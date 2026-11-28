@@ -540,6 +540,42 @@ class TestCoreDesktopGen(unittest.TestCase):
                     cmd_runner=fake_run,
                 )
 
+    def test_list_installed_applications_and_clean_exec(self) -> None:
+        self.assertEqual(desktop_gen.clean_desktop_exec("firefox-esr %u"), "firefox-esr")
+        self.assertEqual(desktop_gen.clean_desktop_exec("/usr/bin/env FOO=1 'my app' %F"), "/usr/bin/env FOO=1 'my app'")
+        self.assertTrue(desktop_gen.is_browser_command(["/usr/bin/firefox-esr"]))
+        self.assertFalse(desktop_gen.is_browser_command(["transmission-gtk"]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            user_apps = Path(tmp) / "user"
+            sys_apps = Path(tmp) / "sys"
+            user_apps.mkdir()
+            sys_apps.mkdir()
+
+            (sys_apps / "firefox-esr.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nName=Firefox ESR\nExec=/usr/lib/firefox-esr/firefox-esr %u\nIcon=firefox-esr\n",
+                encoding="utf-8",
+            )
+            (sys_apps / "hidden.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nName=Hidden\nExec=hidden\nNoDisplay=true\n",
+                encoding="utf-8",
+            )
+            (user_apps / "wg-split-ff.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nName=Already Split\nExec=wg-split-run -- firefox\n",
+                encoding="utf-8",
+            )
+            # Nadpisanie w katalogu uzytkownika ma wyzszy priorytet
+            (user_apps / "firefox-esr.desktop").write_text(
+                "[Desktop Entry]\nType=Application\nName=Firefox Custom\nExec=firefox-esr %U\nIcon=firefox\n",
+                encoding="utf-8",
+            )
+
+            apps = desktop_gen.list_installed_applications([user_apps, sys_apps])
+            self.assertEqual(len(apps), 1)
+            self.assertEqual(apps[0]["name"], "Firefox Custom")
+            self.assertEqual(apps[0]["cmd"], "firefox-esr")
+            self.assertEqual(apps[0]["icon"], "firefox")
+
 
 if __name__ == "__main__":
     unittest.main()
