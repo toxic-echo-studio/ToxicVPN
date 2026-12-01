@@ -79,12 +79,14 @@ Project directory layout:
   Protects against leaks while a VPN session is active and during atomic
   profile switching (switch). It is not a permanent boot-time firewall when the
   VPN is turned off.
-- IPv6 and LAN leak protection:
+- IPv6, LAN and forward leak protection:
   - block_ipv6: drops IPv6 leaks (NDP/MLD drop + admin-prohibited).
   - block_ipv6_global: in only_in_tunnel mode blocks IPv6 outside wg-split too.
-  - block_lan: blocks RFC1918/CGNAT ranges (10.0.0.0/8, 172.16.0.0/12,
-    192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 224.0.0.0/4,
-    255.255.255.255/32) for tunneled traffic.
+  - block_lan: blocks RFC1918/link-local/multicast (10.0.0.0/8, 172.16.0.0/12,
+    192.168.0.0/16, 169.254.0.0/16, 224.0.0.0/4, 255.255.255.255/32) for
+    tunneled traffic (excludes CGNAT 100.64.0.0/10, kept in CGNAT_NETS).
+  - block_forward: optional forwarded traffic block (hook forward, e.g.
+    Docker, VMs, hotspot) outside the tunnel during active VPN and switching.
   - rp_filter=2 (loose): temporarily applied during active sessions only on the
     tunnel and WAN interfaces.
 - Native Split Tunneling limitations (GID wg-split):
@@ -109,7 +111,10 @@ Project directory layout:
 
 3. SYSTEM REQUIREMENTS AND INSTALLATION
 ---------------------------------------
-Required packages on Debian 13 (trixie) / XFCE:
+Installing from a release .deb package (Debian 13):
+  sudo apt install ./toxicvpn_0.2.0-1_all.deb
+
+Required packages on Debian 13 (trixie) / XFCE (manual source setup):
   sudo apt update && sudo apt install -y \
     wireguard-tools nftables openresolv iproute2 \
     python3-gi gir1.2-gtk-3.0 polkitd pkexec mate-polkit
@@ -179,8 +184,9 @@ Four tabs:
        restore a selected step or original .VPNbak0.
      - Delete profile: Archive (moves to .wg-gui-archive/) or Purge.
      - Toggles: Autostart (max 1 profile), Kill Switch, Block LAN, Block IPv6,
-       Global IPv6 block, DNS mode (Tunnel / Custom IPv4 / System), MTU
-       (1280..1500), PersistentKeepalive (0..65535).
+       Global IPv6 block, Block forwarded traffic (hook forward), DNS mode
+       (Tunnel / Custom IPv4 / System), MTU (1280..1500), PersistentKeepalive
+       (0..65535).
   2. Split Tunneling:
      - Modes: off (all traffic via tunnel), exclude (wg-split bypasses via WAN,
        optional Fallback DNS), only_in_tunnel (only wg-split uses VPN).
@@ -270,7 +276,7 @@ Local unit tests (stdlib unittest, zero system modifications):
   ./.venv/bin/python -m py_compile wg-gui.py ui/*.py core/*.py install/wg-gui-helper bin/wg-split-run
   ./.venv/bin/python -m unittest discover -s tests -v
 
-E2E tests on Debian 13 test VM (Worker1):
+E2E tests on Debian 13 test VM (QEMU/KVM):
   ./scripts/worker_vm_prep.sh init
   ./scripts/worker_vm_prep.sh start
   # inside VM as root:

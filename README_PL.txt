@@ -116,7 +116,10 @@ Struktura katalogów projektu:
 
 3. WYMAGANIA SYSTEMOWE I INSTALACJA
 -----------------------------------
-Wymagane pakiety na Debian 13 (trixie) / XFCE:
+Instalacja z gotowej paczki .deb z Releases (Debian 13):
+  sudo apt install ./toxicvpn_0.2.0-1_all.deb
+
+Wymagane pakiety na Debian 13 (trixie) / XFCE (ręczna instalacja ze źródeł):
   sudo apt update && sudo apt install -y \
     wireguard-tools nftables openresolv iproute2 \
     python3-gi gir1.2-gtk-3.0 polkitd pkexec mate-polkit
@@ -279,7 +282,7 @@ Testy lokalne (stdlib unittest, bez zmian w systemie):
   ./.venv/bin/python -m py_compile wg-gui.py ui/*.py core/*.py install/wg-gui-helper bin/wg-split-run
   ./.venv/bin/python -m unittest discover -s tests -v
 
-Testy E2E na testowej VM Debian 13 (Worker1):
+Testy E2E na testowej VM Debian 13 (QEMU/KVM):
   ./scripts/worker_vm_prep.sh init
   ./scripts/worker_vm_prep.sh start
   # wewnątrz VM jako root:
