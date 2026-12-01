@@ -9,7 +9,7 @@ set -euo pipefail
 SRC_DIR="${1:-/tmp/wg-gui-src}"
 TEST_USER="testuser"
 APP_DST="/home/${TEST_USER}/apps/wg-gui"
-HELPER="/usr/local/libexec/wg-gui-helper"
+HELPER="/usr/libexec/wg-gui-helper"
 POLICY="/usr/share/polkit-1/actions/org.wggui.helper.policy"
 
 PASS_COUNT=0

@@ -11,7 +11,7 @@ Ten dokument definiuje zamrożone stałe, schematy plików JSON oraz kontrakty C
 
 ```python
 HELPER_API_VERSION = 1
-HELPER_PATH = "/usr/local/libexec/wg-gui-helper"
+HELPER_PATH = "/usr/libexec/wg-gui-helper"
 
 FWMARK_WG_QUICK = 0xca6c
 FWMARK_SPLIT = 0x100
@@ -242,7 +242,7 @@ Każda podkomenda `wg-gui-helper` wypisuje na `stdout` pojedynczy obiekt JSON (k
 
 | # | Podkomenda i arność | `stdin` | Schemat `data` (sukces) |
 |---|---|---|---|
-| 1 | `version` (0 arg.) | brak | `{"api_version": 1, "helper_path": "/usr/local/libexec/wg-gui-helper"}` |
+| 1 | `version` (0 arg.) | brak | `{"api_version": 1, "helper_path": "/usr/libexec/wg-gui-helper"}` |
 | 2 | `status [profil]` (0 lub 1 arg.) | brak | `{"active_interfaces": [...], "managed_profiles": [...], "nft_table_present": bool, "nft_rule_loss_detected": bool, "nft_meta": dict \| null, "unmanaged_wg_active": bool, "autostart_profile": str \| null, "convenient_mode": bool, "profile_detail": dict \| null}` |
 | 3 | `up <profil>` (1 arg.) | brak | `{"profile": str, "active": true}` |
 | 4 | `down <profil>` (1 arg.) | brak | `{"profile": str, "active": false}` |
@@ -268,12 +268,12 @@ Plik tworzony z uprawnieniami `root:root`, tryb `0440`, wyłącznie po pozytywny
 ```sudoers
 # Managed by wg-gui-helper (convenient mode)
 Defaults:<USERNAME> !requiretty
-<USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper status
-<USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper status *
-<USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper up *
-<USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper down *
-<USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper switch *
-<USERNAME> ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper reapply *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper status
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper status *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper up *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper down *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper switch *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper reapply *
 ```
 
 Zabezpieczenia:

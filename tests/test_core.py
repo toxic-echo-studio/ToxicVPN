@@ -214,7 +214,7 @@ class TestCoreSystemProbe(unittest.TestCase):
                 var_lib_dir=root / "var/lib/wg-gui",
                 sys_class_net=sys_net,
                 resolv_conf_path=resolv,
-                helper_path="/usr/local/libexec/wg-gui-helper",
+                helper_path="/usr/libexec/wg-gui-helper",
                 policy_path=root / "missing.policy",
                 cmd_runner=fake_cmd,
                 which_fn=lambda name: None if name == "nft" else f"/usr/bin/{name}",

@@ -46,7 +46,7 @@ Project directory layout:
   bin/
     wg-split-run             - unprivileged wrapper running apps in wg-split group
   install/
-    wg-gui-helper            - single-file root backend (/usr/local/libexec/wg-gui-helper)
+    wg-gui-helper            - single-file root backend (/usr/libexec/wg-gui-helper)
     org.wggui.helper.policy  - Polkit policy (/usr/share/polkit-1/actions/)
   scripts/
     stage0_probe.sh          - Stage 0 capability probe (nftables/iproute2)
@@ -122,7 +122,7 @@ Debian 13 notes:
 
 One-time Bootstrap (from the wg-gui/ project root):
   1. Install root backend and Polkit policy:
-     sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/local/libexec/wg-gui-helper
+     sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/libexec/wg-gui-helper
      sudo install -o root -g root -m 0644 install/org.wggui.helper.policy /usr/share/polkit-1/actions/org.wggui.helper.policy
   2. Create non-secret metadata directory:
      sudo install -d -o root -g "$(id -gn)" -m 0750 /var/lib/wg-gui /var/lib/wg-gui/profiles
@@ -134,7 +134,7 @@ Important: After adding your user to wg-split, log out and log back in to your
 XFCE session so the group becomes active in os.getgroups().
 
 Updating helper and Polkit policy:
-  sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/local/libexec/wg-gui-helper
+  sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/libexec/wg-gui-helper
   sudo install -o root -g root -m 0644 install/org.wggui.helper.policy /usr/share/polkit-1/actions/org.wggui.helper.policy
 
 Launching the application (with system Python 3 having python3-gi):
@@ -204,7 +204,7 @@ Four tabs:
 --------------------------------------
 Frozen constants (core/constants.py and docs/CONTRACTS.md):
   - HELPER_API_VERSION = 1
-  - HELPER_PATH = /usr/local/libexec/wg-gui-helper
+  - HELPER_PATH = /usr/libexec/wg-gui-helper
   - POLICY_PATH = /usr/share/polkit-1/actions/org.wggui.helper.policy
   - FWMARK_WG_QUICK = 0xca6c
   - FWMARK_SPLIT = 0x100
@@ -241,7 +241,7 @@ User wrapper bin/wg-split-run:
 6. EMERGENCY RECOVERY, UNINSTALL AND TESTS
 ------------------------------------------
 Emergency recovery (immediately remove firewall table and routing rules):
-  sudo /usr/local/libexec/wg-gui-helper emergency-reset
+  sudo /usr/libexec/wg-gui-helper emergency-reset
 
 Emergency 1-liner without helper:
   sudo nft destroy table inet wg_gui 2>/dev/null || true
@@ -254,8 +254,8 @@ Full uninstall:
   # (or run the loop below / sudo systemctl disable --now wg-quick@<profile>)
   # so systemd will not try to invoke the removed wg-gui-helper on reboot.
   for u in /etc/systemd/system/multi-user.target.wants/wg-quick@*.service; do [ -e "$u" ] && sudo systemctl disable --now "$(basename "$u")" 2>/dev/null || true; done
-  sudo /usr/local/libexec/wg-gui-helper emergency-reset 2>/dev/null || true
-  sudo rm -f /usr/local/libexec/wg-gui-helper \
+  sudo /usr/libexec/wg-gui-helper emergency-reset 2>/dev/null || true
+  sudo rm -f /usr/libexec/wg-gui-helper \
     /usr/share/polkit-1/actions/org.wggui.helper.policy \
     /etc/sudoers.d/wg-gui
   sudo rm -rf /var/lib/wg-gui /run/wg-gui
@@ -277,4 +277,28 @@ E2E tests on Debian 13 test VM (Worker1):
   bash /tmp/wg-gui-src/scripts/e2e_vm_test.sh /tmp/wg-gui-src
   # after tests:
   ./scripts/worker_vm_prep.sh stop
+
+
+7. CHANGELOG
+------------
+0.2.0 (2026-12-01):
+  - Debian packaging layout added under debian/ and packaging/toxicvpn.desktop;
+    helper path updated from /usr/local/libexec/wg-gui-helper to
+    /usr/libexec/wg-gui-helper; added GPL-3.0-or-later LICENSE.
+  - Security and reliability fixes:
+    - cmd_switch: attempts rollback to previous profile on start failure and
+      keeps the switching table (fail-closed) if rollback also fails;
+      idempotent no-op when switching to an already active profile.
+    - cmd_reapply and UI: reject reapply on inactive profiles (INVALID_ARGS).
+    - cmd_up: reject starting a second managed tunnel.
+    - only_in_tunnel: unconditional filter_post drop for wg-split traffic
+      leaving outside the tunnel (TunnelVision mitigation regardless of KS).
+    - Added block_forward profile option (hook forward) with both-variant
+      description in Profile Settings.
+    - Split CGNAT_NETS (100.64.0.0/10) out of LAN_NETS in CONTRACTS.md.
+    - Dead PID detection for /run/wg-gui/switching, per-[Peer]
+      PersistentKeepalive handling, stricter .conf parser, hook.lock
+      synchronization in reapply/save/emergency-reset, adopt import rollback,
+      skip redundant backup on no-op save, #!/usr/bin/python3 -I shebang.
+  - UI: Added revision date to the About dialog.
 ================================================================================

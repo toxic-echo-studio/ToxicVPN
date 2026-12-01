@@ -1,0 +1,12 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_test:
+	python3 -m unittest discover -s tests -v
+
+override_dh_auto_install:
+	dh_auto_install
+	install -Dm644 assets/toxicvpn-logo.png debian/toxicvpn/usr/share/icons/hicolor/96x96/apps/toxicvpn.png
+	install -Dm644 assets/wg-gui.svg debian/toxicvpn/usr/share/icons/hicolor/scalable/apps/toxicvpn.svg

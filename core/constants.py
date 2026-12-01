@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-APP_VERSION = "0.1.1"
+APP_VERSION = "0.2.0"
 APP_REVISION_DATE = "2026-12-01"
 HELPER_API_VERSION = 1
-HELPER_PATH = "/usr/local/libexec/wg-gui-helper"
+HELPER_PATH = "/usr/libexec/wg-gui-helper"
 POLICY_PATH = "/usr/share/polkit-1/actions/org.wggui.helper.policy"
 
 VAR_LIB_DIR = Path("/var/lib/wg-gui")

@@ -1,0 +1,8 @@
+toxicvpn (0.2.0-1) trixie; urgency=medium
+
+  * Release 0.2.0: Debian packaging preparation, helper moved to
+    /usr/libexec/wg-gui-helper, security audit fixes (fail-closed switch,
+    reapply/up/switch guards, block_forward, LAN_NETS/CGNAT_NETS split,
+    TunnelVision protection in only_in_tunnel, stricter .conf parser).
+
+ -- Mighn Taghor <mighn@toxic-echo.studio>  Tue, 01 Dec 2026 15:00:00 +0100

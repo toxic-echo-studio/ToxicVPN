@@ -195,7 +195,7 @@ AllowedIPs = 0.0.0.0/0
         self.assertEqual(rc5, 0)
         self.assertTrue(resp5["data"]["enabled"])
         sudoers_text = self.env.sudoers_file.read_text(encoding="utf-8")
-        self.assertIn("mighn ALL=(root) NOPASSWD: /usr/local/libexec/wg-gui-helper status\n", sudoers_text)
+        self.assertIn("mighn ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper status\n", sudoers_text)
         self.assertNotIn('status ""', sudoers_text)
         self.assertNotIn("save", sudoers_text)
         self.assertNotIn("emergency-reset", sudoers_text)

@@ -63,7 +63,7 @@ def _try_parse_helper_json(stdout: str) -> Optional[dict[str, Any]]:
 
 
 class HelperRunner:
-    """Bezpieczny klient CLI dla /usr/local/libexec/wg-gui-helper."""
+    """Bezpieczny klient CLI dla /usr/libexec/wg-gui-helper."""
 
     def __init__(
         self,

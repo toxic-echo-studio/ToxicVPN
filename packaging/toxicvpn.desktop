@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=ToxicVPN
+GenericName=WireGuard VPN Manager
+Comment=Stateless WireGuard configurator and monitor for XFCE
+Exec=/usr/bin/toxicvpn
+Icon=toxicvpn
+Terminal=false
+Categories=Network;System;Security;
+StartupNotify=true
+StartupWMClass=toxicvpn

@@ -261,7 +261,7 @@
   "diag.convenient_enabled": "Convenient mode has been enabled.",
   "diag.convenient_disabled": "Convenient mode has been disabled.",
   "diag.convenient_error": "Convenient mode error ({code}): {message}",
-  "probe.helper_missing": "Missing helper at /usr/local/libexec/wg-gui-helper (Bootstrap required).",
+  "probe.helper_missing": "Missing helper at /usr/libexec/wg-gui-helper (Bootstrap required).",
   "probe.helper_not_exec": "Helper exists, but is not executable.",
   "probe.helper_ok": "Installed and compatible (protocol v{version}).",
   "probe.helper_mismatch": "Incompatible helper protocol version ({found} != {expected}) - update required.",

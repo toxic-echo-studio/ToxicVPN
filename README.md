@@ -37,7 +37,7 @@ Z katalogu głównego projektu `wg-gui/`:
 
 ```bash
 # 1. Instalacja jednoplikowego backendu roota i polityki Polkit
-sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/local/libexec/wg-gui-helper
+sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/libexec/wg-gui-helper
 sudo install -o root -g root -m 0644 install/org.wggui.helper.policy /usr/share/polkit-1/actions/org.wggui.helper.policy
 
 # 2. Katalog nietajnych metadanych (root:<twoja_grupa_glowna>)
@@ -71,7 +71,7 @@ Uruchamiaj systemowym Pythonem 3 (który posiada `python3-gi` / GTK 3):
 Gdy potrzebujesz natychmiastowo zdjąć zaporę `wg-gui` i przywrócić routing:
 
 ```bash
-sudo /usr/local/libexec/wg-gui-helper emergency-reset
+sudo /usr/libexec/wg-gui-helper emergency-reset
 ```
 
 Awaryjny 1-liner bez helpera:
@@ -92,8 +92,8 @@ sudo ip -4 route flush table 51825 2>/dev/null || true
 ```bash
 # 1. Wyłączenie autostartu wg-quick@*, zatrzymanie tuneli i usunięcie reguł
 for u in /etc/systemd/system/multi-user.target.wants/wg-quick@*.service; do [ -e "$u" ] && sudo systemctl disable --now "$(basename "$u")" 2>/dev/null || true; done
-sudo /usr/local/libexec/wg-gui-helper emergency-reset 2>/dev/null || true
-sudo rm -f /usr/local/libexec/wg-gui-helper \
+sudo /usr/libexec/wg-gui-helper emergency-reset 2>/dev/null || true
+sudo rm -f /usr/libexec/wg-gui-helper \
   /usr/share/polkit-1/actions/org.wggui.helper.policy \
   /etc/sudoers.d/wg-gui
 sudo rm -rf /var/lib/wg-gui /run/wg-gui
@@ -130,3 +130,25 @@ rm -f ~/.local/share/applications/toxicvpn.desktop ~/.local/share/applications/w
    ```bash
    ./scripts/worker_vm_prep.sh stop
    ```
+
+---
+
+## 8. Budowa pakietu `.deb` (Debian 13)
+
+Repozytorium zawiera katalog `debian/` przygotowany pod budowę pakietu `toxicvpn` (`dpkg-buildpackage -us -uc`).
+
+---
+
+## 9. Historia zmian
+
+### `0.2.0` (2026-12-01)
+- **Pakietowanie Debian i ścieżka helpera:** dodano strukturę `debian/` (`control`, `rules`, `install`, `links`, `postinst`, `postrm`, `changelog`, `copyright`) oraz `packaging/toxicvpn.desktop`; przeniesiono domyślną ścieżkę helpera na `/usr/libexec/wg-gui-helper`; dodano licencję `GPL-3.0-or-later` (`LICENSE`).
+- **Poprawki bezpieczeństwa i stabilności:**
+  - `cmd_switch`: próba powrotu do poprzedniego profilu po błędzie startu nowego tunelu, a w razie niepowodzenia pozostawienie przejściowej tabeli `switching` (fail-closed) zamiast otwierania ruchu przez WAN; idempotentny no-op przy przełączaniu na już aktywny profil.
+  - `cmd_reapply` i UI: blokada wykonania na nieaktywnym profilu (`INVALID_ARGS`).
+  - `cmd_up`: blokada uruchomienia drugiego zarządzanego tunelu.
+  - `only_in_tunnel`: bezwarunkowy `drop` w `filter_post` dla ruchu `wg-split` poza tunelem (ochrona przed TunnelVision niezależnie od `kill_switch`).
+  - Nowa opcja profilu `block_forward` (`hook forward` dla ruchu kontenerów/VM/hotspota) z opisem obu wariantów w ustawieniach.
+  - Rozdzielenie `LAN_NETS` i `CGNAT_NETS` (`100.64.0.0/10`) w kontrakcie i zaporze.
+  - Wykrywanie martwego PID w `/run/wg-gui/switching`, obsługa `PersistentKeepalive` per `[Peer]`, ściślejszy parser `.conf`, synchronizacja `hook.lock` w `reapply`/`save`/`emergency-reset`, rollback w `adopt import`, pomijanie zbędnego backupu przy `save` bez zmian, shebang `#!/usr/bin/python3 -I`.
+- **UI:** dodano datę rewizji w oknie *O programie*.

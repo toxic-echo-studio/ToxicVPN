@@ -261,7 +261,7 @@
   "diag.convenient_enabled": "Tryb wygodny został włączony.",
   "diag.convenient_disabled": "Tryb wygodny został wyłączony.",
   "diag.convenient_error": "Błąd trybu wygodnego ({code}): {message}",
-  "probe.helper_missing": "Brak helpera w /usr/local/libexec/wg-gui-helper (wymagany Bootstrap).",
+  "probe.helper_missing": "Brak helpera w /usr/libexec/wg-gui-helper (wymagany Bootstrap).",
   "probe.helper_not_exec": "Helper istnieje, ale nie jest wykonywalny.",
   "probe.helper_ok": "Zainstalowany i zgodny (protokół v{version}).",
   "probe.helper_mismatch": "Niezgodna wersja protokołu helpera ({found} != {expected}) - wymagana aktualizacja.",

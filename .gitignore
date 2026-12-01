@@ -118,6 +118,21 @@ yarn-error.log*
 *.temp
 *.log
 *.bak
+
+# ------------------------------------------------------------------------------
+# 9. ARTEFAKTY BUDOWANIA PAKIETÓW DEBIAN (.deb) I ARCHIWA
+# ------------------------------------------------------------------------------
+debian/.debhelper/
+debian/files
+debian/*.log
+debian/*.substvars
+debian/toxicvpn/
+*.deb
+*.buildinfo
+*.changes
+*.dsc
+*.tar.*
+*.7z
 *.orig
 *.pid
 *.seed

@@ -701,7 +701,7 @@ class TestHelperUnit(HelperTestBase):
         annotate = action.find("annotate")
         assert annotate is not None
         self.assertEqual(annotate.attrib.get("key"), "org.freedesktop.policykit.exec.path")
-        self.assertEqual(annotate.text, "/usr/local/libexec/wg-gui-helper")
+        self.assertEqual(annotate.text, "/usr/libexec/wg-gui-helper")
         descs = action.findall("description")
         self.assertTrue(any(d.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "pl" for d in descs))
 

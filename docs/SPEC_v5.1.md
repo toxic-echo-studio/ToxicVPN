@@ -28,7 +28,7 @@
 ## 2. Podział uprawnień i komponentów
 
 ### 2.1. Backend uprzywilejowany (`wg-gui-helper`)
-- Ścieżka instalacji: `/usr/local/libexec/wg-gui-helper`.
+- Ścieżka instalacji: `/usr/libexec/wg-gui-helper`.
 - Format: pojedynczy plik Python 3 korzystający wyłącznie z biblioteki standardowej (zero zewnętrznych zależności z `pip`/`site-packages`).
 - Uprawnienia pliku: `root:root`, tryb `0755`.
 - Kontrakt wersji: `HELPER_API_VERSION = 1`. GUI weryfikuje zgodność wersji przez `wg-gui-helper version` przy starcie.
@@ -101,7 +101,7 @@ Wszystkie reguły zapory są atomowo ładowane do dedykowanej tabeli `table inet
   `preup`, `postup`, `predown`, `postdown`, `saveconfig`, `table`, `fwmark`.
 - Blok zarządzany przez helper:
   - Ograniczony znacznikami `# --- BEGIN WG-GUI MANAGED ---` oraz `# --- END WG-GUI MANAGED ---`.
-  - Przy każdym `save` / `adopt` blok jest w całości deterministycznie regenerowany przez helper (wpisy `PostUp`, `PreDown`, `PostDown` wywołujące `/usr/local/libexec/wg-gui-helper hook-up %i` i `hook-down %i`, ewentualne `Table = off` w trybie `only_in_tunnel`, `MTU`, `PersistentKeepalive`).
+  - Przy każdym `save` / `adopt` blok jest w całości deterministycznie regenerowany przez helper (wpisy `PostUp`, `PreDown`, `PostDown` wywołujące `/usr/libexec/wg-gui-helper hook-up %i` i `hook-down %i`, ewentualne `Table = off` w trybie `only_in_tunnel`, `MTU`, `PersistentKeepalive`).
 - Bezstratne wyłączanie DNS:
   - Gdy `dns_mode` wymaga wyłączenia lub zastąpienia oryginalnej linii `DNS = ...` z profilu (np. w trybie `only_in_tunnel`, `custom` lub `system`), oryginalna linia nie jest kasowana, lecz prefiksowana łańcuchem `# WG-GUI-DISABLED-DNS: `. Pozwala to w każdej chwili bezstratnie odzyskać oryginalny adres DNS tunelu.
 

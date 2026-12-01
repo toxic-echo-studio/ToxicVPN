@@ -30,7 +30,7 @@ from typing import Any, Callable, Iterator, Optional
 # Stale globalne (zgodne z docs/CONTRACTS.md)
 # ==============================================================================
 HELPER_API_VERSION = 1
-HELPER_PATH = "/usr/local/libexec/wg-gui-helper"
+HELPER_PATH = "/usr/libexec/wg-gui-helper"
 
 FWMARK_WG_QUICK = 0xca6c
 FWMARK_SPLIT = 0x100

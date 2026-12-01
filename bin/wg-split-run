@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - awaryjny fallback przy uruchomieniu st
     def t(key: str, **kwargs: Any) -> str:
         return key.format(**kwargs) if kwargs else key
 
-HELPER_PATH = "/usr/local/libexec/wg-gui-helper"
+HELPER_PATH = "/usr/libexec/wg-gui-helper"
 SPLIT_GROUP = "wg-split"
 GATING_EXIT_CODE = 77
 FWMARK_SPLIT = 0x100

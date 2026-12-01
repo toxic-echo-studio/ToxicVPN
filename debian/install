@@ -1,0 +1,9 @@
+wg-gui.py usr/share/toxicvpn
+core usr/share/toxicvpn
+ui usr/share/toxicvpn
+locales usr/share/toxicvpn
+assets usr/share/toxicvpn
+bin/wg-split-run usr/share/toxicvpn/bin
+install/wg-gui-helper usr/libexec
+install/org.wggui.helper.policy usr/share/polkit-1/actions
+packaging/toxicvpn.desktop usr/share/applications
