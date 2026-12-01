@@ -11,7 +11,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gtk
 
-from core.constants import APP_VERSION
+from core.constants import APP_REVISION_DATE, APP_VERSION
 from core.i18n import t
 
 
@@ -64,6 +64,11 @@ class AboutDialog(Gtk.Dialog):
         version_lbl.set_halign(Gtk.Align.CENTER)
         version_lbl.get_style_context().add_class("dim-label")
         box.pack_start(version_lbl, False, False, 0)
+
+        rev_lbl = Gtk.Label(label=t("about.revision", date=APP_REVISION_DATE))
+        rev_lbl.set_halign(Gtk.Align.CENTER)
+        rev_lbl.get_style_context().add_class("dim-label")
+        box.pack_start(rev_lbl, False, False, 0)
 
         by_lbl = Gtk.Label(label=t("about.by"))
         by_lbl.set_halign(Gtk.Align.CENTER)

@@ -231,6 +231,16 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
 
         self.chk_block_ipv6_global = Gtk.CheckButton(label=t("settings.chk_block_ipv6_global"))
         sec_card.pack_start(self.chk_block_ipv6_global, False, False, 0)
+
+        self.chk_block_forward = Gtk.CheckButton(label=t("settings.chk_block_forward"))
+        sec_card.pack_start(self.chk_block_forward, False, False, 0)
+
+        fwd_desc = Gtk.Label(label=t("settings.block_forward_desc"))
+        fwd_desc.set_xalign(0.0)
+        fwd_desc.set_line_wrap(True)
+        fwd_desc.set_margin_start(22)
+        fwd_desc.get_style_context().add_class("dim-label")
+        sec_card.pack_start(fwd_desc, False, False, 0)
         root.pack_start(sec_card, False, False, 0)
 
         # Karta DNS / MTU / Keepalive
@@ -302,6 +312,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         self.chk_kill_switch.set_sensitive(form_active)
         self.chk_block_lan.set_sensitive(form_active)
         self.chk_block_ipv6.set_sensitive(form_active)
+        self.chk_block_forward.set_sensitive(form_active)
         self.combo_dns.set_sensitive(form_active)
         self.entry_mtu.set_sensitive(form_active)
         self.entry_keepalive.set_sensitive(form_active)
@@ -324,6 +335,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
         self.chk_block_ipv6.set_active(bool(meta.get("block_ipv6", True)))
         self.chk_block_ipv6_global.set_active(bool(meta.get("block_ipv6_global", False)))
         self.chk_block_ipv6_global.set_sensitive(form_active and split_mode == "only_in_tunnel")
+        self.chk_block_forward.set_active(bool(meta.get("block_forward", False)))
 
         self.combo_dns.set_active_id(str(meta.get("dns_mode", "tunnel")))
         self.entry_custom_dns.set_text(str(meta.get("custom_dns") or ""))
@@ -387,6 +399,7 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
             "block_lan": self.chk_block_lan.get_active(),
             "block_ipv6": self.chk_block_ipv6.get_active(),
             "block_ipv6_global": self.chk_block_ipv6_global.get_active(),
+            "block_forward": self.chk_block_forward.get_active(),
             "split_mode": self._meta.get("split_mode", "off"),
             "dns_mode": dns_mode,
             "custom_dns": custom_dns,

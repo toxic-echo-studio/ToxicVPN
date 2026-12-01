@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """wg-gui-helper - jednoplikowy backend uprzywilejowany dla wg-gui.
 
 Korzysta wylacznie z biblioteki standardowej Pythona 3.
@@ -93,9 +93,11 @@ LAN_NETS = (
     "172.16.0.0/12",
     "192.168.0.0/16",
     "169.254.0.0/16",
-    "100.64.0.0/10",
     "224.0.0.0/4",
     "255.255.255.255/32",
+)
+CGNAT_NETS = (
+    "100.64.0.0/10",
 )
 
 VALID_SPLIT_MODES = ("off", "exclude", "only_in_tunnel")
@@ -181,6 +183,7 @@ class HelperEnv:
     fstat_fn: Callable[[int], os.stat_result] = os.fstat
     now_fn: Callable[[], str] = _default_now_utc
     pid_provider: Callable[[], int] = os.getpid
+    pid_exists_fn: Callable[[int], bool] = lambda pid: Path(f"/proc/{pid}").exists()
 
     @property
     def profiles_dir(self) -> Path:
@@ -507,14 +510,14 @@ def parse_and_validate_conf(raw_text: str, *, allow_disabled_dns: bool = True) -
             if extracted_dns is None:
                 extracted_dns = _extract_first_ipv4(v)
             continue
-        if stripped.startswith("#") or stripped.startswith(";"):
+        if stripped.startswith("#"):
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
-            sec = stripped[1:-1].strip().lower()
+            sec = stripped[1:-1].lower()
             if sec not in ("interface", "peer"):
                 raise HelperError(
                     "FORBIDDEN_DIRECTIVE",
-                    f"Nieznana sekcja w pliku .conf: [{stripped[1:-1].strip()}]",
+                    f"Nieznana sekcja w pliku .conf: [{stripped[1:-1]}]",
                 )
             current_section = sec
             if sec == "interface":
@@ -530,7 +533,7 @@ def parse_and_validate_conf(raw_text: str, *, allow_disabled_dns: bool = True) -
 
         key_raw, val_raw = stripped.split("=", 1)
         key_low = key_raw.strip().lower()
-        val_clean = val_raw.strip()
+        val_clean = val_raw.split("#", 1)[0].strip()
 
         if key_low in FORBIDDEN_CONF_DIRECTIVES:
             raise HelperError(
@@ -608,7 +611,7 @@ def render_managed_conf(
     out_lines: list[str] = []
     current_section: Optional[str] = None
     managed_inserted = False
-    keepalive_written = False
+    peer_keepalive_written = False
 
     def _insert_managed_if_needed() -> None:
         nonlocal managed_inserted
@@ -616,13 +619,23 @@ def render_managed_conf(
             out_lines.extend(managed_block)
             managed_inserted = True
 
+    def _flush_peer_keepalive_if_needed() -> None:
+        nonlocal peer_keepalive_written
+        if current_section == "peer" and keepalive is not None and not peer_keepalive_written:
+            out_lines.append(f"PersistentKeepalive = {int(keepalive)}")
+            peer_keepalive_written = True
+
     for line in parsed.lines:
         stripped = line.strip()
         if stripped.startswith("[") and stripped.endswith("]"):
             if current_section == "interface":
                 _insert_managed_if_needed()
-            sec = stripped[1:-1].strip().lower()
+            elif current_section == "peer":
+                _flush_peer_keepalive_if_needed()
+            sec = stripped[1:-1].lower()
             current_section = sec
+            if sec == "peer":
+                peer_keepalive_written = False
             out_lines.append(line)
             continue
 
@@ -644,7 +657,7 @@ def render_managed_conf(
                 else:
                     out_lines.append(f"{DISABLED_DNS_PREFIX}{rebuilt_dns}")
                 continue
-            if not stripped.startswith("#") and not stripped.startswith(";") and "=" in stripped:
+            if not stripped.startswith("#") and "=" in stripped:
                 key_raw = stripped.split("=", 1)[0].strip().lower()
                 if key_raw == "dns":
                     if disable_orig_dns:
@@ -656,20 +669,19 @@ def render_managed_conf(
                     continue
 
         if current_section == "peer" and keepalive is not None:
-            if not stripped.startswith("#") and not stripped.startswith(";") and "=" in stripped:
+            if not stripped.startswith("#") and "=" in stripped:
                 key_raw = stripped.split("=", 1)[0].strip().lower()
                 if key_raw == "persistentkeepalive":
                     out_lines.append(f"PersistentKeepalive = {int(keepalive)}")
-                    keepalive_written = True
+                    peer_keepalive_written = True
                     continue
 
         out_lines.append(line)
 
     if current_section == "interface":
         _insert_managed_if_needed()
-
-    if keepalive is not None and not keepalive_written and parsed.peer_count >= 1:
-        out_lines.append(f"PersistentKeepalive = {int(keepalive)}")
+    elif current_section == "peer":
+        _flush_peer_keepalive_if_needed()
 
     return "\n".join(out_lines) + "\n"
 
@@ -727,32 +739,38 @@ def parse_nft_comment(comment: str) -> Optional[dict[str, Any]]:
     }
 
 
-def build_switching_nft_script(target_profile: str) -> str:
+def build_switching_nft_script(target_profile: str, block_forward: bool = False) -> str:
     """Generuje przejsciowa tabele inet wg_gui (mode=switching) z Kill Switchem."""
     comment = build_nft_comment(target_profile, "switching", True, False, True)
-    return "\n".join(
-        [
-            "destroy table inet wg_gui",
-            "table inet wg_gui {",
-            f'    comment "{comment}"',
-            "    chain filter_out {",
-            "        type filter hook output priority 0; policy accept;",
-            '        oifname "lo" accept',
-            "        udp sport 68 udp dport 67 accept",
-            f"        meta mark 0x{FWMARK_WG_QUICK:x} accept",
-            "        meta nfproto ipv6 icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, mld2-listener-report } drop",
-            "        meta nfproto ipv6 reject with icmpv6 type admin-prohibited",
-            "        reject with icmp type admin-prohibited",
-            "    }",
-            "    chain filter_in {",
-            "        type filter hook input priority 0; policy accept;",
-            '        iifname "lo" accept',
-            "        ct state established,related accept",
-            "    }",
-            "}",
-            "",
-        ]
-    )
+    lines = [
+        "destroy table inet wg_gui",
+        "table inet wg_gui {",
+        f'    comment "{comment}"',
+        "    chain filter_out {",
+        "        type filter hook output priority 0; policy accept;",
+        '        oifname "lo" accept',
+        "        udp sport 68 udp dport 67 accept",
+        f"        meta mark 0x{FWMARK_WG_QUICK:x} accept",
+        "        meta nfproto ipv6 icmpv6 type { mld-listener-query, mld-listener-report, mld-listener-done, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, mld2-listener-report } drop",
+        "        meta nfproto ipv6 reject with icmpv6 type admin-prohibited",
+        "        reject with icmp type admin-prohibited",
+        "    }",
+        "    chain filter_in {",
+        "        type filter hook input priority 0; policy accept;",
+        '        iifname "lo" accept',
+        "        ct state established,related accept",
+        "    }",
+    ]
+    if block_forward:
+        lines.extend(
+            [
+                "    chain filter_fwd {",
+                "        type filter hook forward priority 0; policy drop;",
+                "    }",
+            ]
+        )
+    lines.extend(["}", ""])
+    return "\n".join(lines)
 
 
 def build_nft_script(
@@ -770,6 +788,7 @@ def build_nft_script(
     block_lan = bool(settings["block_lan"])
     block_ipv6 = bool(settings["block_ipv6"])
     block_ipv6_global = bool(settings.get("block_ipv6_global", False))
+    block_forward = bool(settings.get("block_forward", False))
 
     lan_set = ", ".join(LAN_NETS)
     comment = build_nft_comment(
@@ -888,10 +907,10 @@ def build_nft_script(
             filter_post_rules.append(
                 f'meta mark 0x{FWMARK_SPLIT:x} iifname != "{iface}" oifname != "lo" oifname != "{iface}" ip daddr $LAN_NETS drop'
             )
-        if kill_switch:
-            filter_post_rules.append(
-                f'meta mark 0x{FWMARK_SPLIT:x} iifname != "{iface}" oifname != "lo" oifname != "{iface}" drop'
-            )
+        # W only_in_tunnel ruch wg-split (mark 0x100) nigdy nie moze opuscic systemu poza tunelem (TunnelVision)
+        filter_post_rules.append(
+            f'meta mark 0x{FWMARK_SPLIT:x} iifname != "{iface}" oifname != "lo" oifname != "{iface}" drop'
+        )
         nat_post_rules.append(
             f'meta mark 0x{FWMARK_SPLIT:x} oifname "{iface}" masquerade'
         )
@@ -918,6 +937,13 @@ def build_nft_script(
     lines.extend(_fmt_chain("nat_post", "type nat hook postrouting priority 100; policy accept;", nat_post_rules))
     lines.extend(_fmt_chain("filter_post", "type filter hook postrouting priority 0; policy accept;", filter_post_rules))
     lines.extend(_fmt_chain("filter_in", "type filter hook input priority 0; policy accept;", filter_in_rules))
+    if block_forward:
+        filter_fwd_rules = [
+            "ct state established,related accept",
+            f'oifname "{iface}" accept',
+            "reject with icmpx type admin-prohibited",
+        ]
+        lines.extend(_fmt_chain("filter_fwd", "type filter hook forward priority 0; policy accept;", filter_fwd_rules))
     lines.append("}")
     lines.append("")
     return "\n".join(lines)
@@ -999,9 +1025,21 @@ class WgGuiHelper:
 
     def _ensure_storage_dirs(self) -> Optional[int]:
         ensure_dir(self.env.wg_dir, 0o700)
-        gid = self._get_state_gid()
-        ensure_dir(self.env.state_dir, 0o750, gid=gid, do_chown=self.env.check_root_owner)
-        ensure_dir(self.env.profiles_dir, 0o750, gid=gid, do_chown=self.env.check_root_owner)
+        gid: Optional[int] = None
+        do_chown = False
+        if self.env.check_root_owner:
+            if self.env.state_dir.exists():
+                cur_gid = int(self.env.state_dir.stat().st_gid)
+                if cur_gid != 0:
+                    gid = cur_gid
+                else:
+                    gid = self._get_state_gid()
+                    do_chown = gid is not None
+            else:
+                gid = self._get_state_gid()
+                do_chown = gid is not None
+        ensure_dir(self.env.state_dir, 0o750, gid=gid, do_chown=do_chown)
+        ensure_dir(self.env.profiles_dir, 0o750, gid=gid, do_chown=do_chown)
         return gid
 
     def _list_active_wg_interfaces(self) -> list[str]:
@@ -1163,6 +1201,7 @@ class WgGuiHelper:
             "block_ipv6": True,
             "block_ipv6_global": False,
             "block_lan": False,
+            "block_forward": False,
             "split_mode": "off",
             "dns_mode": "tunnel",
             "tunnel_dns": extracted_dns,
@@ -1178,6 +1217,7 @@ class WgGuiHelper:
                 "block_ipv6",
                 "block_ipv6_global",
                 "block_lan",
+                "block_forward",
                 "split_mode",
                 "dns_mode",
                 "tunnel_dns",
@@ -1191,7 +1231,7 @@ class WgGuiHelper:
             if extracted_dns is not None:
                 base["tunnel_dns"] = extracted_dns
 
-        for bool_key in ("kill_switch", "block_ipv6", "block_ipv6_global", "block_lan"):
+        for bool_key in ("kill_switch", "block_ipv6", "block_ipv6_global", "block_lan", "block_forward"):
             if bool_key in raw_settings:
                 if not isinstance(raw_settings[bool_key], bool):
                     raise HelperError("INVALID_ARGS", f"Pole {bool_key} musi byc typu bool.")
@@ -1605,7 +1645,7 @@ class WgGuiHelper:
         has_route_mark = False
         has_nat_masq = False
         has_filter_rule = False
-        has_filter_post_ks = not kill_switch
+        has_filter_post_ks = False
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -1665,7 +1705,7 @@ class WgGuiHelper:
                 if matches_mark and has_accept:
                     has_filter_rule = True
 
-            elif chain == "filter_post" and kill_switch:
+            elif chain == "filter_post":
                 matches_mark = any(
                     isinstance(e, dict)
                     and isinstance(e.get("match"), dict)
@@ -1820,6 +1860,17 @@ class WgGuiHelper:
         self._check_no_unmanaged_wg_active()
         self._load_profile_json(profile)
 
+        managed = set(self._list_managed_profiles())
+        active_managed = [iface for iface in self._list_active_wg_interfaces() if iface in managed]
+        if active_managed == [profile]:
+            return {"profile": profile, "active": True}
+        other_active = [iface for iface in active_managed if iface != profile]
+        if other_active:
+            raise HelperError(
+                "INVALID_ARGS",
+                f"Inny profil jest juz aktywny ({', '.join(other_active)}). Uzyj switch lub down.",
+            )
+
         res = self._run_cmd(["systemctl", "start", f"wg-quick@{profile}"])
         if res.returncode != 0:
             raise HelperError("SYSTEMCTL_ERROR", f"Blad startu wg-quick@{profile}: {res.stderr.strip()}")
@@ -1839,24 +1890,30 @@ class WgGuiHelper:
             raise HelperError("INVALID_ARGS", "Uzycie: switch <nowy_profil>")
         target = validate_profile_name(args[0], self.env.sys_class_net)
         self._check_no_unmanaged_wg_active()
-        self._load_profile_json(target)
+        target_meta = self._load_profile_json(target)
 
         active = self._list_active_wg_interfaces()
         managed = set(self._list_managed_profiles())
         active_managed = [iface for iface in active if iface in managed]
+        if active_managed == [target]:
+            return {"previous_profile": target, "active_profile": target}
         previous = active_managed[0] if active_managed else None
 
         need_switching_ks = False
+        need_switching_fwd = bool(target_meta.get("block_forward", False))
         for old_prof in active_managed:
             with contextlib.suppress(HelperError):
-                if self._load_profile_json(old_prof).get("kill_switch", False):
+                old_meta = self._load_profile_json(old_prof)
+                if old_meta.get("kill_switch", False):
                     need_switching_ks = True
+                if old_meta.get("block_forward", False):
+                    need_switching_fwd = True
 
         self._ensure_run_dir()
         switching_loaded = False
         try:
             if need_switching_ks:
-                sw_script = build_switching_nft_script(target)
+                sw_script = build_switching_nft_script(target, block_forward=need_switching_fwd)
                 nft_res = self._run_cmd(["nft", "-f", "-"], stdin_text=sw_script)
                 if nft_res.returncode != 0:
                     raise HelperError("NFT_ERROR", f"Blad ladowania przejsciowego Kill Switch: {nft_res.stderr.strip()}")
@@ -1878,9 +1935,21 @@ class WgGuiHelper:
             start_res = self._run_cmd(["systemctl", "start", f"wg-quick@{target}"])
             if start_res.returncode != 0:
                 raise HelperError("SYSTEMCTL_ERROR", f"Blad uruchomienia {target}: {start_res.stderr.strip()}")
-        except Exception:
+        except Exception as exc:
             if switching_loaded:
-                self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
+                restored_prev = False
+                if previous and previous != target:
+                    prev_res = self._run_cmd(["systemctl", "start", f"wg-quick@{previous}"])
+                    restored_prev = prev_res.returncode == 0
+                if not restored_prev:
+                    # Celowo zostawiamy tabele switching (fail-closed),
+                    # aby nie puscic ruchu przez WAN przy wlaczonym Kill Switchu.
+                    if isinstance(exc, HelperError):
+                        raise HelperError(
+                            exc.error_code,
+                            f"{exc.message} (Kill Switch pozostal aktywny - uzyj emergency-reset lub uruchom profil)",
+                            exit_code=exc.exit_code,
+                        ) from exc
             raise
         finally:
             with contextlib.suppress(OSError):
@@ -1893,7 +1962,10 @@ class WgGuiHelper:
             raise HelperError("INVALID_ARGS", "Uzycie: reapply <profil>")
         profile = validate_profile_name(args[0], self.env.sys_class_net)
         self._load_profile_json(profile)
-        self._apply_hook_up_internal(profile)
+        if not is_wireguard_iface(self.env.sys_class_net, profile):
+            raise HelperError("INVALID_ARGS", f"Profil {profile!r} nie jest aktywny.")
+        with self._acquire_lock("hook.lock"):
+            self._apply_hook_up_internal(profile)
         return {"profile": profile, "reapplied": True}
 
     def _apply_hook_up_internal(self, profile: str) -> dict[str, Any]:
@@ -2079,8 +2151,13 @@ class WgGuiHelper:
             try:
                 raw_sw = safe_read_root_file(self.env.switching_file, self.env)
                 sw_data = json.loads(raw_sw)
-                if isinstance(sw_data, dict) and "pid" in sw_data:
+                sw_pid = sw_data.get("pid") if isinstance(sw_data, dict) else None
+                if isinstance(sw_pid, int) and not isinstance(sw_pid, bool) and sw_pid > 0 and self.env.pid_exists_fn(sw_pid):
                     switching = True
+                else:
+                    warnings.append("Wykryto osierocony plik switching (martwy PID) - ignorowanie i usuwanie.")
+                    with contextlib.suppress(OSError):
+                        self.env.switching_file.unlink()
             except Exception as exc:
                 warnings.append(f"Niepoprawny plik switching (ignorowany): {exc}")
 
@@ -2137,7 +2214,8 @@ class WgGuiHelper:
                 raise HelperError("INVALID_ARGS", "Import wymaga niepustego pola conf_text.")
             if conf_path.exists():
                 raise HelperError("INVALID_ARGS", f"Profil {profile!r} juz istnieje.")
-            orig_filename = payload.get("original_filename")
+            raw_orig = payload.get("original_filename")
+            orig_filename = None if raw_orig is None else validate_source_filename(raw_orig)
         else:
             prev_conf_raw = safe_read_root_file(conf_path, self.env)
             conf_text_arg = payload.get("conf_text")
@@ -2162,6 +2240,22 @@ class WgGuiHelper:
         )
 
         rendered_conf = render_managed_conf(parsed, profile, profile_meta, self.env.helper_path)
+
+        meta_unchanged = (
+            not is_import
+            and existing_meta is not None
+            and {k: v for k, v in profile_meta.items() if k != "updated_at"}
+            == {k: v for k, v in existing_meta.items() if k != "updated_at"}
+        )
+        has_changes = is_import or (rendered_conf != prev_conf_raw) or (not meta_unchanged)
+        if not has_changes:
+            return {
+                "profile": profile,
+                "step_id": None,
+                "backup_file": None,
+                "profile_json": existing_meta,
+                "reapplied": False,
+            }
 
         manifest = self._load_manifest()
         next_step = int(manifest["next_step_id"])
@@ -2236,11 +2330,13 @@ class WgGuiHelper:
                     )
             else:
                 try:
-                    self._apply_hook_up_internal(profile)
+                    with self._acquire_lock("hook.lock"):
+                        self._apply_hook_up_internal(profile)
                 except Exception as exc:
                     _rollback_save_files()
                     with contextlib.suppress(Exception):
-                        self._apply_hook_up_internal(profile)
+                        with self._acquire_lock("hook.lock"):
+                            self._apply_hook_up_internal(profile)
                     if isinstance(exc, HelperError):
                         raise
                     raise HelperError("INTERNAL_ERROR", f"Blad ponownego zastosowania regul {profile}: {exc}") from exc
@@ -2355,17 +2451,35 @@ class WgGuiHelper:
 
             rendered_conf = render_managed_conf(parsed, profile, profile_meta, self.env.helper_path)
             backup_name = f"{profile}.conf.VPNbak0"
-            atomic_write_file(self.env.wg_dir / backup_name, raw_conf, 0o600)
-            atomic_write_file(self.env.wg_dir / f"{profile}.conf", rendered_conf, 0o600)
-            self._save_profile_json(profile, profile_meta, gid)
-            step_id = self._append_manifest(
-                profile=profile,
-                action="adopt",
-                backup_file=backup_name,
-                profile_json_snapshot=None,
-                note=f"Adopted {source_filename} as {profile}",
-                gid=gid,
-            )
+            bak_path = self.env.wg_dir / backup_name
+            meta_path = self.env.profiles_dir / f"{profile}.json"
+
+            def _rollback_adopt_files() -> None:
+                if target_conf == source_path:
+                    atomic_write_file(target_conf, raw_conf, 0o600)
+                else:
+                    with contextlib.suppress(OSError):
+                        target_conf.unlink()
+                with contextlib.suppress(OSError):
+                    bak_path.unlink()
+                with contextlib.suppress(OSError):
+                    meta_path.unlink()
+
+            try:
+                atomic_write_file(bak_path, raw_conf, 0o600)
+                atomic_write_file(target_conf, rendered_conf, 0o600)
+                self._save_profile_json(profile, profile_meta, gid)
+                step_id = self._append_manifest(
+                    profile=profile,
+                    action="adopt",
+                    backup_file=backup_name,
+                    profile_json_snapshot=None,
+                    note=f"Adopted {source_filename} as {profile}",
+                    gid=gid,
+                )
+            except Exception:
+                _rollback_adopt_files()
+                raise
             return {
                 "profile": profile,
                 "profile_kind": parsed.profile_kind,
@@ -2697,16 +2811,17 @@ class WgGuiHelper:
             if prof not in active_set:
                 self._run_cmd(["systemctl", "stop", f"wg-quick@{prof}"])
 
-        nft_res = self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
-        nft_removed = nft_res.returncode == 0
+        with self._acquire_lock("ctl.lock"), self._acquire_lock("hook.lock"):
+            nft_res = self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
+            nft_removed = nft_res.returncode == 0
 
-        with contextlib.suppress(OSError):
-            self.env.switching_file.unlink()
-        with contextlib.suppress(OSError):
-            self.env.status_file.unlink()
+            with contextlib.suppress(OSError):
+                self.env.switching_file.unlink()
+            with contextlib.suppress(OSError):
+                self.env.status_file.unlink()
 
-        self._cleanup_split_routing(force_legacy=True)
-        restored_rp = self._restore_all_rp_filters()
+            self._cleanup_split_routing(force_legacy=True)
+            restored_rp = self._restore_all_rp_filters()
 
         return {
             "stopped_interfaces": stopped,

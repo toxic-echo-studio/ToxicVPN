@@ -51,9 +51,11 @@ LAN_NETS = (
     "172.16.0.0/12",
     "192.168.0.0/16",
     "169.254.0.0/16",
-    "100.64.0.0/10",
     "224.0.0.0/4",
     "255.255.255.255/32",
+)
+CGNAT_NETS = (
+    "100.64.0.0/10",
 )
 ```
 
@@ -98,6 +100,7 @@ Plik nietajnych metadanych pojedynczego profilu (`root:<user_primary_group>`, `0
 | `block_ipv6` | `bool` | `true` | Czy blokować ruch IPv6 podczas aktywnego tunelu |
 | `block_ipv6_global` | `bool` | `false` | Czy utrzymywać globalną blokadę IPv6 |
 | `block_lan` | `bool` | `false` | Czy blokować ruch do `LAN_NETS` |
+| `block_forward` | `bool` | `false` | Czy blokować ruch przekazywany (`hook forward`, np. Docker/VM/hotspot) poza tunel |
 | `split_mode` | `str` | `"off" \| "exclude" \| "only_in_tunnel"` (domyślnie `"off"`) | Tryb Split Tunnelingu (wymuszone `"off"` dla `custom`) |
 | `dns_mode` | `str` | `"tunnel" \| "custom" \| "system"` (domyślnie `"tunnel"`) | Tryb obsługi DNS |
 | `tunnel_dns` | `str \| null` | IPv4 lub `null` | Adres DNS wyciągnięty z profilu tunelu |
@@ -118,6 +121,7 @@ Przykład:
   "block_ipv6": true,
   "block_ipv6_global": false,
   "block_lan": false,
+  "block_forward": false,
   "split_mode": "off",
   "dns_mode": "tunnel",
   "tunnel_dns": "10.2.0.1",

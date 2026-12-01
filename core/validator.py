@@ -126,7 +126,7 @@ def validate_profile_settings(settings: dict[str, Any], profile_kind: str) -> di
         raise ValidationError("INVALID_ARGS", f"Nieznany profile_kind: {profile_kind!r}")
 
     normalized = dict(settings)
-    for bool_key in ("kill_switch", "block_ipv6", "block_ipv6_global", "block_lan"):
+    for bool_key in ("kill_switch", "block_ipv6", "block_ipv6_global", "block_lan", "block_forward"):
         if bool_key in normalized and not isinstance(normalized[bool_key], bool):
             raise ValidationError("INVALID_ARGS", f"Pole {bool_key} musi byc typu bool.")
 

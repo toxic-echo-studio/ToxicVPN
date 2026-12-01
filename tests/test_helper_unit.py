@@ -49,7 +49,7 @@ Endpoint = 198.51.100.21:51820
 
 def load_helper_module() -> types.ModuleType:
     """Importuje jednoplikowy skrypt install/wg-gui-helper przez SourceFileLoader."""
-    mod_name = "wg_gui_helper_mod"
+    mod_name = "wg_gui_self.mod"
     if mod_name in sys.modules:
         return sys.modules[mod_name]
     loader = importlib.machinery.SourceFileLoader(mod_name, str(HELPER_FILE))
@@ -509,16 +509,30 @@ class TestHelperUnit(HelperTestBase):
         self.assertFalse(resp["data"]["switching"])
         self.assertTrue(resp["data"]["warnings"])
 
-        # Z poprawnym /run/wg-gui/switching: NIE wywoluje nft destroy
+        # Z poprawnym /run/wg-gui/switching i zywym PID: NIE wywoluje nft destroy
         self.runner.calls.clear()
         self.runner.fail_on.clear()
         self.env.run_dir.mkdir(parents=True, exist_ok=True)
         self.env.switching_file.write_text(json.dumps({"pid": 4242, "timestamp": "2026-11-26T18:00:00Z"}), encoding="utf-8")
-        rc2, resp2 = self.helper.dispatch(["hook-down", "proton-pl"])
-        self.assertEqual(rc2, 0)
-        self.assertTrue(resp2["data"]["switching"])
-        self.assertFalse(resp2["data"]["nft_removed"])
-        self.assertFalse(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+        orig_pid_exists = self.env.pid_exists_fn
+        self.env.pid_exists_fn = lambda pid: pid == 4242
+        try:
+            rc2, resp2 = self.helper.dispatch(["hook-down", "proton-pl"])
+            self.assertEqual(rc2, 0)
+            self.assertTrue(resp2["data"]["switching"])
+            self.assertFalse(resp2["data"]["nft_removed"])
+            self.assertFalse(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+
+            # Z martwym PID: usuwa osierocony plik switching i sprzata tabele
+            self.runner.calls.clear()
+            self.env.pid_exists_fn = lambda _pid: False
+            rc3, resp3 = self.helper.dispatch(["hook-down", "proton-pl"])
+            self.assertEqual(rc3, 0)
+            self.assertFalse(resp3["data"]["switching"])
+            self.assertTrue(resp3["data"]["nft_removed"])
+            self.assertFalse(self.env.switching_file.exists())
+        finally:
+            self.env.pid_exists_fn = orig_pid_exists
 
     def test_switch_loads_switching_table_and_cleans_up_on_error(self) -> None:
         self._import_proton("prof-a")
@@ -533,14 +547,25 @@ class TestHelperUnit(HelperTestBase):
         sw_scripts = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin and "mode=switching" in stdin]
         self.assertEqual(len(sw_scripts), 1)
 
-        # Blad startu nowego profilu czysci przejsciowa tabele i plik switching
+        # Blad startu nowego profilu probuje przywrocic poprzedni profil,
+        # a jesli rollback tez zawiedzie, zostawia tabele switching (fail-closed).
         self.runner.calls.clear()
         self.runner.fail_on[("systemctl", "start", "wg-quick@prof-b")] = 1
+        self.runner.fail_on[("systemctl", "start", "wg-quick@prof-a")] = 1
         rc_fail, resp_fail = self.helper.dispatch(["switch", "prof-b"])
         self.assertNotEqual(rc_fail, 0)
         self.assertEqual(resp_fail["error_code"], "SYSTEMCTL_ERROR")
+        self.assertIn("Kill Switch pozostal aktywny", resp_fail["message"])
         self.assertFalse(self.env.switching_file.exists())
-        self.assertTrue(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+        self.assertFalse(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+
+        # Gdy rollback do poprzedniego profilu sie powiedzie, zwraca blad bez pozostawiania switching
+        self.runner.calls.clear()
+        self.runner.fail_on.pop(("systemctl", "start", "wg-quick@prof-a"), None)
+        rc_rb, resp_rb = self.helper.dispatch(["switch", "prof-b"])
+        self.assertNotEqual(rc_rb, 0)
+        self.assertEqual(resp_rb["error_code"], "SYSTEMCTL_ERROR")
+        self.assertTrue(any(argv == ["systemctl", "start", "wg-quick@prof-a"] for argv, _ in self.runner.calls))
 
     def test_status_parses_wg_dump_and_detects_nft_rule_loss(self) -> None:
         self._import_proton("proton-pl")
@@ -1139,6 +1164,94 @@ class TestHelperUnit(HelperTestBase):
         rc_bad, resp_bad = self.helper.dispatch(["status"])
         self.assertEqual(rc_bad, 0)
         self.assertFalse(resp_bad["data"]["split_routing_ok"])
+
+    def test_audit_fixes_reapply_up_switch_forward_tunnelvision_keepalive_and_save_noop(self) -> None:
+        self._import_proton("prof-a")
+        self._import_proton("prof-b")
+
+        # 1. reapply na nieaktywnym profilu -> INVALID_ARGS, zero zmian nft
+        self.runner.calls.clear()
+        rc_re, resp_re = self.helper.dispatch(["reapply", "prof-a"])
+        self.assertNotEqual(rc_re, 0)
+        self.assertEqual(resp_re["error_code"], "INVALID_ARGS")
+        self.assertFalse(any(argv == ["nft", "-f", "-"] for argv, _ in self.runner.calls))
+
+        # 2. up na juz aktywnym innym profilu -> INVALID_ARGS
+        self._add_sys_iface("prof-a", is_wg=True)
+        rc_up2, resp_up2 = self.helper.dispatch(["up", "prof-b"])
+        self.assertNotEqual(rc_up2, 0)
+        self.assertEqual(resp_up2["error_code"], "INVALID_ARGS")
+
+        # 3. switch na juz aktywny profil -> no-op bez tabeli switching
+        self.runner.calls.clear()
+        rc_sw, resp_sw = self.helper.dispatch(["switch", "prof-a"])
+        self.assertEqual(rc_sw, 0)
+        self.assertEqual(resp_sw["data"]["active_profile"], "prof-a")
+        self.assertFalse(any(argv == ["nft", "-f", "-"] for argv, _ in self.runner.calls))
+
+        # 4. block_forward=True dodaje filter_fwd oraz CGNAT nie jest w LAN_NETS
+        self.assertNotIn("100.64.0.0/10", self.mod.LAN_NETS)
+        self.assertIn("100.64.0.0/10", self.mod.CGNAT_NETS)
+        rc_save, resp_save = self.helper.dispatch(
+            ["save", "prof-a"],
+            stdin_text=json.dumps({"is_import": False, "conf_text": None, "reapply_if_active": True, "block_forward": True}),
+        )
+        self.assertEqual(rc_save, 0)
+        nft_scripts = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin]
+        self.assertTrue(any("chain filter_fwd" in s for s in nft_scripts))
+
+        # 5. save bez zmian nie tworzy zbednego backupu
+        rc_noop, resp_noop = self.helper.dispatch(
+            ["save", "prof-a"],
+            stdin_text=json.dumps({"is_import": False, "conf_text": None, "block_forward": True}),
+        )
+        self.assertEqual(rc_noop, 0)
+        self.assertIsNone(resp_noop["data"]["backup_file"])
+        self.assertIsNone(resp_noop["data"]["step_id"])
+
+        # 6. only_in_tunnel z kill_switch=False nadal ma filter_post drop (TunnelVision)
+        nft_only = self.mod.build_nft_script(
+            profile="prof-a",
+            settings={
+                "split_mode": "only_in_tunnel",
+                "kill_switch": False,
+                "block_lan": False,
+                "block_ipv6": True,
+                "block_ipv6_global": False,
+                "block_forward": False,
+            },
+            split_gid=987,
+            router_dns=None,
+            tunnel_dns="10.2.0.1",
+            wg_endpoints=[],
+        )
+        self.assertIn('meta mark 0x100 iifname != "prof-a" oifname != "lo" oifname != "prof-a" drop', nft_only)
+
+        # 7. PersistentKeepalive per [Peer] przy wielu peerach i odwroconej kolejnosci sekcji
+        multi_conf = (
+            "[Peer]\nPublicKey = P1=\nAllowedIPs = 10.0.0.0/8\n"
+            "[Peer]\nPublicKey = P2=\nAllowedIPs = 10.1.0.0/16\n"
+            "[Interface]\nPrivateKey = K=\nAddress = 10.2.0.2/32\n"
+        )
+        parsed_multi = self.mod.parse_and_validate_conf(multi_conf, allow_disabled_dns=False)
+        rendered_multi = self.mod.render_managed_conf(
+            parsed_multi,
+            "prof-m",
+            {"split_mode": "off", "dns_mode": "system", "persistent_keepalive": 25},
+            self.mod.HELPER_PATH,
+        )
+        self.assertEqual(rendered_multi.count("PersistentKeepalive = 25"), 2)
+
+        # 8. Scislejszy parser odrzuca ';' oraz '[ Interface ]', a DNS z inline '#' zachowuje adres
+        with self.assertRaises(self.mod.HelperError):
+            self.mod.parse_and_validate_conf("[Interface]\n; bad\nPrivateKey = K=\n[Peer]\nPublicKey = P=\n")
+        with self.assertRaises(self.mod.HelperError):
+            self.mod.parse_and_validate_conf("[ Interface ]\nPrivateKey = K=\n[Peer]\nPublicKey = P=\n")
+        parsed_dns = self.mod.parse_and_validate_conf(
+            "[Interface]\nPrivateKey = K=\nDNS = 10.2.0.1 # proton\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0 # all\n"
+        )
+        self.assertEqual(parsed_dns.extracted_tunnel_dns, "10.2.0.1")
+        self.assertEqual(parsed_dns.profile_kind, "full_tunnel")
 
 
 if __name__ == "__main__":

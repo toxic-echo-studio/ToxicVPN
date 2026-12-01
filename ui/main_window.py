@@ -578,7 +578,7 @@ class MainWindow(Gtk.ApplicationWindow):
         )
 
     def _on_reapply_clicked(self) -> None:
-        prof = self._active_profile or self._selected_profile()
+        prof = self._active_profile
         if not prof:
             return
         self._set_busy(True)

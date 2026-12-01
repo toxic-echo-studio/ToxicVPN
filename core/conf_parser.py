@@ -154,12 +154,12 @@ def parse_conf(conf_text: str) -> ConfParseResult:
             if tunnel_dns is None:
                 tunnel_dns = _extract_first_ipv4(v)
             continue
-        if stripped.startswith("#") or stripped.startswith(";"):
+        if stripped.startswith("#"):
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
-            sec = stripped[1:-1].strip().lower()
+            sec = stripped[1:-1].lower()
             if sec not in ("interface", "peer"):
-                errors.append(f"FORBIDDEN_DIRECTIVE: Nieznana sekcja [{stripped[1:-1].strip()}].")
+                errors.append(f"FORBIDDEN_DIRECTIVE: Nieznana sekcja [{stripped[1:-1]}].")
                 current_section = None
                 continue
             current_section = sec
@@ -174,7 +174,7 @@ def parse_conf(conf_text: str) -> ConfParseResult:
 
         key_raw, val_raw = stripped.split("=", 1)
         key_low = key_raw.strip().lower()
-        val_clean = val_raw.strip()
+        val_clean = val_raw.split("#", 1)[0].strip()
 
         if key_low in FORBIDDEN_CONF_DIRECTIVES:
             errors.append(f"FORBIDDEN_DIRECTIVE: Zabroniona dyrektywa {key_raw.strip()!r}.")
@@ -292,14 +292,14 @@ def apply_quick_settings(
         if stripped.startswith("[") and stripped.endswith("]"):
             if current_section == "interface":
                 _flush_interface_mtu()
-            sec = stripped[1:-1].strip().lower()
+            sec = stripped[1:-1].lower()
             current_section = sec
             if sec == "peer":
                 peer_seen = True
             out.append(line)
             continue
 
-        if not stripped.startswith("#") and not stripped.startswith(";") and "=" in stripped:
+        if not stripped.startswith("#") and "=" in stripped:
             key_low = stripped.split("=", 1)[0].strip().lower()
             if current_section == "interface" and key_low == "mtu" and update_mtu:
                 if mtu is not None and not mtu_written:

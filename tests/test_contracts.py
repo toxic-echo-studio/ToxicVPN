@@ -211,6 +211,7 @@ class TestDocsAndContractsConsistency(unittest.TestCase):
             "block_ipv6",
             "block_ipv6_global",
             "block_lan",
+            "block_forward",
             "split_mode",
             "dns_mode",
             "tunnel_dns",
