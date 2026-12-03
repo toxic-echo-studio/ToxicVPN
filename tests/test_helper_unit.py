@@ -1,4 +1,4 @@
-"""Testy jednostkowe funkcjonalnosci wszystkich 15 podkomend wg-gui-helper."""
+"""Testy jednostkowe funkcjonalnosci wszystkich 15 podkomend toxicvpn-helper."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-HELPER_FILE = PROJECT_ROOT / "install" / "wg-gui-helper"
-POLICY_FILE = PROJECT_ROOT / "install" / "org.wggui.helper.policy"
+HELPER_FILE = PROJECT_ROOT / "install" / "toxicvpn-helper"
+POLICY_FILE = PROJECT_ROOT / "install" / "org.toxicecho.toxicvpn.helper.policy"
 
 SAMPLE_PROTON_CONF = """# Proton VPN test profile
 [Interface]
@@ -48,8 +48,8 @@ Endpoint = 198.51.100.21:51820
 
 
 def load_helper_module() -> types.ModuleType:
-    """Importuje jednoplikowy skrypt install/wg-gui-helper przez SourceFileLoader."""
-    mod_name = "wg_gui_self.mod"
+    """Importuje jednoplikowy skrypt install/toxicvpn-helper przez SourceFileLoader."""
+    mod_name = "toxicvpn_self.mod"
     if mod_name in sys.modules:
         return sys.modules[mod_name]
     loader = importlib.machinery.SourceFileLoader(mod_name, str(HELPER_FILE))
@@ -215,9 +215,9 @@ class HelperTestBase(unittest.TestCase):
 
         self.env = self.mod.HelperEnv(
             wg_dir=self.root / "etc/wireguard",
-            state_dir=self.root / "var/lib/wg-gui",
-            run_dir=self.root / "run/wg-gui",
-            sudoers_file=self.root / "etc/sudoers.d/wg-gui",
+            state_dir=self.root / "var/lib/toxicvpn",
+            run_dir=self.root / "run/toxicvpn",
+            sudoers_file=self.root / "etc/sudoers.d/toxicvpn",
             sys_class_net=self.root / "sys/class/net",
             nm_resolv_conf=self.root / "run/NetworkManager/resolv.conf",
             check_root_owner=False,
@@ -230,7 +230,7 @@ class HelperTestBase(unittest.TestCase):
             pid_provider=lambda: 4242,
         )
         self.env.sys_class_net.mkdir(parents=True, exist_ok=True)
-        self.helper = self.mod.WgGuiHelper(self.env)
+        self.helper = self.mod.ToxicVpnHelper(self.env)
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -324,7 +324,7 @@ class TestHelperUnit(HelperTestBase):
         rc2, _ = self.helper.dispatch(["save", "proton-pl"], json.dumps({"split_mode": "only_in_tunnel"}))
         self.assertEqual(rc2, 0)
         conf_only = (self.env.wg_dir / "proton-pl.conf").read_text(encoding="utf-8")
-        self.assertIn("# WG-GUI-DISABLED-DNS: DNS = 10.2.0.1, 2001:db8::1", conf_only)
+        self.assertIn("# TOXICVPN-DISABLED-DNS: DNS = 10.2.0.1, 2001:db8::1", conf_only)
         self.assertIn("Table = off", conf_only)
 
         # Powrot do off + tunnel bezstratnie odprefiksowuje oryginalny DNS
@@ -332,7 +332,7 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(rc3, 0)
         conf_back = (self.env.wg_dir / "proton-pl.conf").read_text(encoding="utf-8")
         self.assertIn("DNS = 10.2.0.1, 2001:db8::1", conf_back)
-        self.assertNotIn("# WG-GUI-DISABLED-DNS:", conf_back)
+        self.assertNotIn("# TOXICVPN-DISABLED-DNS:", conf_back)
         self.assertNotIn("Table = off", conf_back)
 
         # Profil custom: dozwolony z split_mode=off, odrzucany dla split_mode=exclude
@@ -376,7 +376,7 @@ class TestHelperUnit(HelperTestBase):
         self.assertIn("PrivateKey = TEST_PRIVATE_KEY_NEVER_LEAK_1234567890=", conf_text)
         self.assertIn("AllowedIPs = 0.0.0.0/0, ::/0", conf_text)
         self.assertIn("Table = off", conf_text)
-        self.assertIn("# WG-GUI-DISABLED-DNS: DNS = 10.2.0.1, 2001:db8::1", conf_text)
+        self.assertIn("# TOXICVPN-DISABLED-DNS: DNS = 10.2.0.1, 2001:db8::1", conf_text)
         self.assertIn("MTU = 1380", conf_text)
         self.assertTrue(any(argv == ["systemctl", "stop", "wg-quick@proton-pl"] for argv, _ in self.runner.calls))
         self.assertTrue(any(argv == ["systemctl", "start", "wg-quick@proton-pl"] for argv, _ in self.runner.calls))
@@ -414,8 +414,8 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(rc, 0)
         nft_scripts = [stdin for argv, stdin in self.runner.calls if argv == ["nft", "-f", "-"] and stdin]
         s_off = nft_scripts[-1]
-        self.assertIn("destroy table inet wg_gui", s_off)
-        self.assertIn('comment "wg-gui:v1:profile=proton-pl:mode=off:ks=1:lan_block=1:ipv6_block=1"', s_off)
+        self.assertIn("destroy table inet toxicvpn", s_off)
+        self.assertIn('comment "toxicvpn:v1:profile=proton-pl:mode=off:ks=1:lan_block=1:ipv6_block=1"', s_off)
         self.assertIn('oifname "proton-pl" tcp flags syn / syn,rst tcp option maxseg size set rt mtu', s_off)
         self.assertIn('oifname != "proton-pl" ip daddr $LAN_NETS reject with icmp type admin-prohibited', s_off)
         self.assertIn('iifname != "proton-pl" ip saddr $LAN_NETS drop', s_off)
@@ -497,7 +497,7 @@ class TestHelperUnit(HelperTestBase):
         rc, resp = self.helper.dispatch(["hook-up", "proton-pl"])
         self.assertNotEqual(rc, 0)
         self.assertFalse(resp["ok"])
-        self.assertTrue(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+        self.assertTrue(any(argv == ["nft", "destroy", "table", "inet", "toxicvpn"] for argv, _ in self.runner.calls))
 
     def test_hook_down_best_effort_and_switching_marker(self) -> None:
         self._import_proton("proton-pl")
@@ -509,7 +509,7 @@ class TestHelperUnit(HelperTestBase):
         self.assertFalse(resp["data"]["switching"])
         self.assertTrue(resp["data"]["warnings"])
 
-        # Z poprawnym /run/wg-gui/switching i zywym PID: NIE wywoluje nft destroy
+        # Z poprawnym /run/toxicvpn/switching i zywym PID: NIE wywoluje nft destroy
         self.runner.calls.clear()
         self.runner.fail_on.clear()
         self.env.run_dir.mkdir(parents=True, exist_ok=True)
@@ -521,7 +521,7 @@ class TestHelperUnit(HelperTestBase):
             self.assertEqual(rc2, 0)
             self.assertTrue(resp2["data"]["switching"])
             self.assertFalse(resp2["data"]["nft_removed"])
-            self.assertFalse(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+            self.assertFalse(any(argv == ["nft", "destroy", "table", "inet", "toxicvpn"] for argv, _ in self.runner.calls))
 
             # Z martwym PID: usuwa osierocony plik switching i sprzata tabele
             self.runner.calls.clear()
@@ -557,7 +557,7 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(resp_fail["error_code"], "SYSTEMCTL_ERROR")
         self.assertIn("Kill Switch pozostal aktywny", resp_fail["message"])
         self.assertFalse(self.env.switching_file.exists())
-        self.assertFalse(any(argv == ["nft", "destroy", "table", "inet", "wg_gui"] for argv, _ in self.runner.calls))
+        self.assertFalse(any(argv == ["nft", "destroy", "table", "inet", "toxicvpn"] for argv, _ in self.runner.calls))
 
         # Gdy rollback do poprzedniego profilu sie powiedzie, zwraca blad bez pozostawiania switching
         self.runner.calls.clear()
@@ -586,8 +586,8 @@ class TestHelperUnit(HelperTestBase):
                     {
                         "table": {
                             "family": "inet",
-                            "name": "wg_gui",
-                            "comment": "wg-gui:v1:profile=proton-pl:mode=off:ks=1:lan_block=0:ipv6_block=1",
+                            "name": "toxicvpn",
+                            "comment": "toxicvpn:v1:profile=proton-pl:mode=off:ks=1:lan_block=0:ipv6_block=1",
                         }
                     }
                 ]
@@ -694,14 +694,14 @@ class TestHelperUnit(HelperTestBase):
         action = root.find("action")
         self.assertIsNotNone(action)
         assert action is not None
-        self.assertEqual(action.attrib.get("id"), "org.wggui.helper.exec")
+        self.assertEqual(action.attrib.get("id"), "org.toxicecho.toxicvpn.helper.exec")
         defaults = action.find("defaults")
         assert defaults is not None
         self.assertEqual(defaults.findtext("allow_active"), "auth_admin")
         annotate = action.find("annotate")
         assert annotate is not None
         self.assertEqual(annotate.attrib.get("key"), "org.freedesktop.policykit.exec.path")
-        self.assertEqual(annotate.text, "/usr/libexec/wg-gui-helper")
+        self.assertEqual(annotate.text, "/usr/libexec/toxicvpn-helper")
         descs = action.findall("description")
         self.assertTrue(any(d.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "pl" for d in descs))
 
@@ -717,7 +717,7 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(sub_env["LANG"], "C")
         self.assertEqual(sub_env["LC_ALL"], "C")
 
-        res = self.mod._default_cmd_runner(["nonexistent-binary-wg-gui-test-12345"])
+        res = self.mod._default_cmd_runner(["nonexistent-binary-toxicvpn-test-12345"])
         self.assertEqual(res.returncode, 127)
         self.assertTrue(res.stderr)
 
@@ -870,8 +870,8 @@ class TestHelperUnit(HelperTestBase):
                     {
                         "table": {
                             "family": "inet",
-                            "name": "wg_gui",
-                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
+                            "name": "toxicvpn",
+                            "comment": "toxicvpn:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
                         }
                     },
                     {
@@ -931,8 +931,8 @@ class TestHelperUnit(HelperTestBase):
                     {
                         "table": {
                             "family": "inet",
-                            "name": "wg_gui",
-                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
+                            "name": "toxicvpn",
+                            "comment": "toxicvpn:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
                         }
                     },
                     {
@@ -991,8 +991,8 @@ class TestHelperUnit(HelperTestBase):
                     {
                         "table": {
                             "family": "inet",
-                            "name": "wg_gui",
-                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
+                            "name": "toxicvpn",
+                            "comment": "toxicvpn:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
                         }
                     },
                     {
@@ -1040,8 +1040,8 @@ class TestHelperUnit(HelperTestBase):
                     {
                         "table": {
                             "family": "inet",
-                            "name": "wg_gui",
-                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
+                            "name": "toxicvpn",
+                            "comment": "toxicvpn:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1",
                         }
                     },
                     {
@@ -1107,8 +1107,8 @@ class TestHelperUnit(HelperTestBase):
                     {
                         "table": {
                             "family": "inet",
-                            "name": "wg_gui",
-                            "comment": "wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=0",
+                            "name": "toxicvpn",
+                            "comment": "toxicvpn:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=0",
                         }
                     },
                     {

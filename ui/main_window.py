@@ -1,4 +1,4 @@
-"""Glowne okno aplikacji wg-gui (GTK3)."""
+"""Glowne okno aplikacji ToxicVPN (GTK3)."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from ui.split_tunnel_view import SplitTunnelView
 
 
 class MainWindow(Gtk.ApplicationWindow):
-    """Bezstanowe okno glowne wg-gui z karta statusu, banerem alarmowym i 4 zakladkami."""
+    """Bezstanowe okno glowne ToxicVPN z karta statusu, banerem alarmowym i 4 zakladkami."""
 
     def __init__(self, app: Gtk.Application, app_dir: Path) -> None:
         super().__init__(application=app, title=t("app.window_title"))
@@ -295,7 +295,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self._set_notice(t("main.lang_save_error", error=exc))
 
     def _restart_application(self) -> None:
-        entry = str(self.app_dir / "wg-gui.py")
+        entry = str(self.app_dir / "toxicvpn.py")
         os.execv(sys.executable, [sys.executable, entry])
 
     def _on_about_clicked(self) -> None:

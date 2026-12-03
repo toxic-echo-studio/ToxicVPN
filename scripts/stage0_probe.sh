@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# wg-gui - Etap 0: empiryczna weryfikacja srodowiska Debian 13 (trixie)
+# toxicvpn - Etap 0: empiryczna weryfikacja srodowiska Debian 13 (trixie)
 # Uruchomienie (na testowej VM Debian 13):
 #   sudo bash scripts/stage0_probe.sh [opcjonalna_sciezka_do_profilu.conf]
 # ==============================================================================
 set -euo pipefail
 
-NS_NAME="wg_gui_stage0_test"
+NS_NAME="toxicvpn_stage0_test"
 CONF_PATH="${1:-}"
 
 declare -a RESULT_STATUS=()
@@ -44,7 +44,7 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
     exit 1
 fi
 
-echo "=== wg-gui Stage 0 Probe (Debian 13) ==="
+echo "=== toxicvpn Stage 0 Probe (Debian 13) ==="
 echo "Data UTC: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo ""
 
@@ -135,38 +135,38 @@ fi
 
 # 2a. destroy table (idempotencja gdy nie istnieje i gdy istnieje)
 if ip netns exec "$NS_NAME" nft -f - <<'EOF'
-destroy table inet wg_gui_probe
-table inet wg_gui_probe {
+destroy table inet toxicvpn_probe
+table inet toxicvpn_probe {
 }
-destroy table inet wg_gui_probe
+destroy table inet toxicvpn_probe
 EOF
 then
     record_result "PASS" "nft_destroy_idempotent" "destroy table inet dziala dla nieistniejacej i istniejacej tabeli"
 else
-    record_result "FAIL" "nft_destroy_idempotent" "nft odrzucilo destroy table inet wg_gui_probe"
+    record_result "FAIL" "nft_destroy_idempotent" "nft odrzucilo destroy table inet toxicvpn_probe"
 fi
 
 # 2b. Komentarz na obiekcie table + odczyt nft -j
-COMMENT_STR="wg-gui:v1:profile=test:mode=exclude:ks=1:lan_block=0:ipv6_block=1"
+COMMENT_STR="toxicvpn:v1:profile=test:mode=exclude:ks=1:lan_block=0:ipv6_block=1"
 if ip netns exec "$NS_NAME" nft -f - <<EOF
-destroy table inet wg_gui_probe
-table inet wg_gui_probe {
+destroy table inet toxicvpn_probe
+table inet toxicvpn_probe {
     comment "${COMMENT_STR}"
 }
 EOF
 then
-    NFT_JSON="$(ip netns exec "$NS_NAME" nft -j list table inet wg_gui_probe 2>/dev/null || true)"
+    NFT_JSON="$(ip netns exec "$NS_NAME" nft -j list table inet toxicvpn_probe 2>/dev/null || true)"
     if python3 -c '
 import json, sys
 data = json.loads(sys.argv[1])
 expected = sys.argv[2]
 for item in data.get("nftables", []):
     tbl = item.get("table")
-    if tbl and tbl.get("name") == "wg_gui_probe" and tbl.get("comment") == expected:
+    if tbl and tbl.get("name") == "toxicvpn_probe" and tbl.get("comment") == expected:
         sys.exit(0)
 sys.exit(1)
 ' "$NFT_JSON" "$COMMENT_STR" 2>/dev/null; then
-        record_result "PASS" "nft_table_comment_json" "komentarz na table inet wg_gui_probe odczytany poprawnie z nft -j"
+        record_result "PASS" "nft_table_comment_json" "komentarz na table inet toxicvpn_probe odczytany poprawnie z nft -j"
     else
         record_result "WARN" "nft_table_comment_json" "nft przyjelo komentarz, ale nft -j nie zwrocilo table.comment (wymagany fallback na regule lo)"
     fi
@@ -174,10 +174,10 @@ else
     record_result "WARN" "nft_table_comment_json" "nft nie wspiera comment bezposrednio na table (wymagany fallback na regule lo)"
 fi
 
-# 2c-2g. Pelny zestaw lancuchow i regul v5.1 w table inet wg_gui_probe
+# 2c-2g. Pelny zestaw lancuchow i regul v5.1 w table inet toxicvpn_probe
 if ip netns exec "$NS_NAME" nft -f - <<'EOF'
-destroy table inet wg_gui_probe
-table inet wg_gui_probe {
+destroy table inet toxicvpn_probe
+table inet toxicvpn_probe {
     chain route_out {
         type route hook output priority mangle; policy accept;
         meta skgid 0 meta mark set 0x100
@@ -205,7 +205,7 @@ EOF
 then
     record_result "PASS" "nft_v51_ruleset" "zaladowano route_out(mangle), nat_out(DNAT DNS), filter_out(MSS ECN + IPv6 NDP/MLD + reject), nat_post(masquerade != lo)"
 else
-    record_result "FAIL" "nft_v51_ruleset" "blad ladowania zestawu regul v5.1 w table inet wg_gui_probe"
+    record_result "FAIL" "nft_v51_ruleset" "blad ladowania zestawu regul v5.1 w table inet toxicvpn_probe"
 fi
 
 # 2h. Tablica 51825 (blackhole) i ip -6 rule

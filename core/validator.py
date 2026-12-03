@@ -1,4 +1,4 @@
-"""Walidacja nazw profili, parametrow sieciowych i ustawien wg-gui."""
+"""Walidacja nazw profili, parametrow sieciowych i ustawien toxicvpn."""
 
 from __future__ import annotations
 
@@ -119,7 +119,7 @@ def validate_keepalive(value: Optional[int]) -> Optional[int]:
 
 
 def validate_profile_settings(settings: dict[str, Any], profile_kind: str) -> dict[str, Any]:
-    """Waliduje slownik ustawien profilu przed wyslaniem do wg-gui-helper."""
+    """Waliduje slownik ustawien profilu przed wyslaniem do toxicvpn-helper."""
     if not isinstance(settings, dict):
         raise ValidationError("INVALID_ARGS", "Ustawienia profilu musza byc slownikiem.")
     if profile_kind not in ("full_tunnel", "custom"):

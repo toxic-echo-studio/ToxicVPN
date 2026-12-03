@@ -1,4 +1,4 @@
-"""Testy struktury projektu, kontraktow i skryptow dla Iteracji 1 wg-gui."""
+"""Testy struktury projektu, kontraktow i skryptow dla Iteracji 1 toxicvpn."""
 
 from __future__ import annotations
 
@@ -125,12 +125,12 @@ class TestDocsAndContractsConsistency(unittest.TestCase):
 
     def test_five_v51_fixes_present_in_spec(self) -> None:
         required_markers = (
-            "/run/wg-gui/switching",
+            "/run/toxicvpn/switching",
             "ip -6 rule add fwmark 0x100 lookup main pref 100",
             "tcp flags syn / syn,rst tcp option maxseg size set rt mtu",
             "meta skgid <gid>",
             'meta mark 0x100 oifname != "lo" oifname != "<iface>" masquerade',
-            "# WG-GUI-DISABLED-DNS:",
+            "# TOXICVPN-DISABLED-DNS:",
             "--require-vpn",
             "--allow-without-vpn",
             "restore <profil> original",
@@ -143,7 +143,7 @@ class TestDocsAndContractsConsistency(unittest.TestCase):
 
     def test_nft_comment_format_present(self) -> None:
         expected = (
-            "wg-gui:v1:profile=<P>:mode=<off|exclude|only_in_tunnel|switching>"
+            "toxicvpn:v1:profile=<P>:mode=<off|exclude|only_in_tunnel|switching>"
             ":ks=<0|1>:lan_block=<0|1>:ipv6_block=<0|1>"
         )
         self.assertIn(expected, self.contracts_text)

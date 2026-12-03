@@ -1,4 +1,4 @@
-"""Negatywne testy bezpieczenstwa dla install/wg-gui-helper."""
+"""Negatywne testy bezpieczenstwa dla install/toxicvpn-helper."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from tests.test_helper_unit import HelperTestBase, SAMPLE_PROTON_CONF
 
 
 class TestHelperSecurity(HelperTestBase):
-    """Weryfikuje niezmienniki bezpieczenstwa wg-gui-helper."""
+    """Weryfikuje niezmienniki bezpieczenstwa toxicvpn-helper."""
 
     def test_01_fake_unclosed_nested_or_duplicate_managed_blocks_rejected(self) -> None:
         payloads = [
@@ -20,7 +20,7 @@ class TestHelperSecurity(HelperTestBase):
             """[Interface]
 PrivateKey = K1=
 Address = 10.2.0.2/32
-# --- BEGIN WG-GUI MANAGED ---
+# --- BEGIN TOXICVPN MANAGED ---
 PostUp = /bin/sh -c id
 [Peer]
 PublicKey = P1=
@@ -30,7 +30,7 @@ AllowedIPs = 0.0.0.0/0
             """[Interface]
 PrivateKey = K1=
 Address = 10.2.0.2/32
-# --- END WG-GUI MANAGED ---
+# --- END TOXICVPN MANAGED ---
 [Peer]
 PublicKey = P1=
 AllowedIPs = 0.0.0.0/0
@@ -39,10 +39,10 @@ AllowedIPs = 0.0.0.0/0
             """[Interface]
 PrivateKey = K1=
 Address = 10.2.0.2/32
-# --- BEGIN WG-GUI MANAGED ---
-# --- BEGIN WG-GUI MANAGED ---
+# --- BEGIN TOXICVPN MANAGED ---
+# --- BEGIN TOXICVPN MANAGED ---
 PostUp = /bin/sh -c id
-# --- END WG-GUI MANAGED ---
+# --- END TOXICVPN MANAGED ---
 [Peer]
 PublicKey = P1=
 AllowedIPs = 0.0.0.0/0
@@ -51,11 +51,11 @@ AllowedIPs = 0.0.0.0/0
             """[Interface]
 PrivateKey = K1=
 Address = 10.2.0.2/32
-# --- BEGIN WG-GUI MANAGED ---
-# --- END WG-GUI MANAGED ---
-# --- BEGIN WG-GUI MANAGED ---
+# --- BEGIN TOXICVPN MANAGED ---
+# --- END TOXICVPN MANAGED ---
+# --- BEGIN TOXICVPN MANAGED ---
 PostUp = /bin/sh -c id
-# --- END WG-GUI MANAGED ---
+# --- END TOXICVPN MANAGED ---
 [Peer]
 PublicKey = P1=
 AllowedIPs = 0.0.0.0/0
@@ -195,7 +195,7 @@ AllowedIPs = 0.0.0.0/0
         self.assertEqual(rc5, 0)
         self.assertTrue(resp5["data"]["enabled"])
         sudoers_text = self.env.sudoers_file.read_text(encoding="utf-8")
-        self.assertIn("mighn ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper status\n", sudoers_text)
+        self.assertIn("mighn ALL=(root) NOPASSWD: /usr/libexec/toxicvpn-helper status\n", sudoers_text)
         self.assertNotIn('status ""', sudoers_text)
         self.assertNotIn("save", sudoers_text)
         self.assertNotIn("emergency-reset", sudoers_text)
@@ -262,12 +262,12 @@ AllowedIPs = 0.0.0.0/0
                 self.assertEqual(resp["error_code"], "PERMISSION_ERROR")
 
     def test_11_disabled_dns_prefix_bypass_and_import_rejected(self) -> None:
-        # 1. Payload # WG-GUI-DISABLED-DNS: PostUp = ... odrzucany w save (import i update), adopt import i restore
+        # 1. Payload # TOXICVPN-DISABLED-DNS: PostUp = ... odrzucany w save (import i update), adopt import i restore
         evil_conf = (
             "[Interface]\n"
             "PrivateKey = K=\n"
             "Address = 10.2.0.2/32\n"
-            "# WG-GUI-DISABLED-DNS: PostUp = touch /tmp/PWNED\n"
+            "# TOXICVPN-DISABLED-DNS: PostUp = touch /tmp/PWNED\n"
             "[Peer]\n"
             "PublicKey = P=\n"
             "AllowedIPs = 0.0.0.0/0\n"
@@ -317,12 +317,12 @@ AllowedIPs = 0.0.0.0/0
         self.assertNotEqual(rc_res, 0)
         self.assertEqual(resp_res["error_code"], "FORBIDDEN_DIRECTIVE")
 
-        # 2. Nawet poprawny # WG-GUI-DISABLED-DNS: DNS = 10.2.0.1 jest odrzucany przy is_import=True
+        # 2. Nawet poprawny # TOXICVPN-DISABLED-DNS: DNS = 10.2.0.1 jest odrzucany przy is_import=True
         prefixed_dns_conf = (
             "[Interface]\n"
             "PrivateKey = K=\n"
             "Address = 10.2.0.2/32\n"
-            "# WG-GUI-DISABLED-DNS: DNS = 10.2.0.1\n"
+            "# TOXICVPN-DISABLED-DNS: DNS = 10.2.0.1\n"
             "[Peer]\n"
             "PublicKey = P=\n"
             "AllowedIPs = 0.0.0.0/0\n"

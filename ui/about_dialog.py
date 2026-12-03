@@ -37,7 +37,7 @@ class AboutDialog(Gtk.Dialog):
 
         logo_path = app_dir / "assets" / "toxicvpn-logo.png"
         if not logo_path.is_file():
-            logo_path = app_dir / "assets" / "wg-gui.svg"
+            logo_path = app_dir / "assets" / "toxicvpn.svg"
 
         if logo_path.is_file():
             try:

@@ -134,7 +134,7 @@ class ProbeEnv:
 
 
 def load_managed_profiles(env: Optional[ProbeEnv] = None) -> list[dict[str, Any]]:
-    """Odczytuje nietajne pliki /var/lib/wg-gui/profiles/*.json bez roota."""
+    """Odczytuje nietajne pliki /var/lib/toxicvpn/profiles/*.json bez roota."""
     e = env or ProbeEnv()
     profiles: list[dict[str, Any]] = []
     try:
@@ -153,7 +153,7 @@ def load_managed_profiles(env: Optional[ProbeEnv] = None) -> list[dict[str, Any]
 
 
 def load_manifest(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
-    """Odczytuje /var/lib/wg-gui/manifest.json (lub zwraca pusty schemat)."""
+    """Odczytuje /var/lib/toxicvpn/manifest.json (lub zwraca pusty schemat)."""
     e = env or ProbeEnv()
     try:
         if not e.manifest_path.is_file():
@@ -226,7 +226,7 @@ def check_helper_version(
     env: Optional[ProbeEnv] = None,
     app_dir: Optional[Path] = None,
 ) -> dict[str, Any]:
-    """Wywoluje bez roota wg-gui-helper version i porownuje z HELPER_API_VERSION oraz SHA-256."""
+    """Wywoluje bez roota toxicvpn-helper version i porownuje z HELPER_API_VERSION oraz SHA-256."""
     e = env or ProbeEnv()
     if not Path(e.helper_path).exists() and e.cmd_runner is _default_cmd_runner:
         return {
@@ -272,7 +272,7 @@ def check_helper_version(
         }
 
     if app_dir is not None:
-        repo_helper = Path(app_dir) / "install" / "wg-gui-helper"
+        repo_helper = Path(app_dir) / "install" / "toxicvpn-helper"
         sys_helper = Path(e.helper_path)
         if repo_helper.is_file() and sys_helper.is_file():
             repo_hash = _file_sha256(repo_helper)
@@ -413,19 +413,19 @@ def run_diagnostics(
     commands = {
         "apt_install": apt_install_cmd,
         "bootstrap": (
-            f"sudo install -o root -g root -m 0755 {app_path}/install/wg-gui-helper {e.helper_path}\n"
-            f"sudo install -o root -g root -m 0644 {app_path}/install/org.wggui.helper.policy {e.policy_path}\n"
+            f"sudo install -o root -g root -m 0755 {app_path}/install/toxicvpn-helper {e.helper_path}\n"
+            f"sudo install -o root -g root -m 0644 {app_path}/install/org.toxicecho.toxicvpn.helper.policy {e.policy_path}\n"
             f"sudo groupadd -f wg-split && sudo usermod -aG wg-split {username}\n"
-            f"sudo install -d -o root -g {primary_group} -m 0750 /var/lib/wg-gui /var/lib/wg-gui/profiles"
+            f"sudo install -d -o root -g {primary_group} -m 0750 /var/lib/toxicvpn /var/lib/toxicvpn/profiles"
         ),
         "update_helper": (
-            f"sudo install -o root -g root -m 0755 {app_path}/install/wg-gui-helper {e.helper_path}\n"
-            f"sudo install -o root -g root -m 0644 {app_path}/install/org.wggui.helper.policy {e.policy_path}"
+            f"sudo install -o root -g root -m 0755 {app_path}/install/toxicvpn-helper {e.helper_path}\n"
+            f"sudo install -o root -g root -m 0644 {app_path}/install/org.toxicecho.toxicvpn.helper.policy {e.policy_path}"
         ),
         "emergency_reset": (
             f"sudo {e.helper_path} emergency-reset\n"
             "# Awaryjny 1-liner bez helpera:\n"
-            "sudo nft destroy table inet wg_gui 2>/dev/null || true\n"
+            "sudo nft destroy table inet toxicvpn 2>/dev/null || true\n"
             "while sudo ip -4 rule del fwmark 0x100 2>/dev/null; do :; done\n"
             "while sudo ip -6 rule del fwmark 0x100 2>/dev/null; do :; done\n"
             "sudo ip -4 route flush table 51825 2>/dev/null || true"
@@ -433,12 +433,11 @@ def run_diagnostics(
         "uninstall": (
             'for u in /etc/systemd/system/multi-user.target.wants/wg-quick@*.service; do [ -e "$u" ] && sudo systemctl disable --now "$(basename "$u")" 2>/dev/null || true; done\n'
             f"sudo {e.helper_path} emergency-reset 2>/dev/null || true\n"
-            f"sudo rm -f {e.helper_path} {e.policy_path} /etc/sudoers.d/wg-gui\n"
-            "sudo rm -rf /var/lib/wg-gui /run/wg-gui\n"
+            f"sudo rm -f {e.helper_path} {e.policy_path} /etc/sudoers.d/toxicvpn\n"
+            "sudo rm -rf /var/lib/toxicvpn /run/toxicvpn\n"
             "sudo groupdel wg-split 2>/dev/null || true\n"
-            'rm -f ~/.local/share/applications/toxicvpn.desktop ~/.local/share/applications/wg-gui.desktop '
-            '"$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/toxicvpn.desktop" '
-            '"$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/wg-gui.desktop"'
+            'rm -f ~/.local/share/applications/toxicvpn.desktop '
+            '"$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/toxicvpn.desktop"'
         ),
     }
 

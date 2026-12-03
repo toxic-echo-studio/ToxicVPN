@@ -1,5 +1,7 @@
 # wg-gui - Raport Empiryczny Etapu 0 (Debian 13 / trixie)
 
+> **Uwaga historyczna:** Dokument ten rejestruje wynik testów z 2026-11-26 przed zmianą nazwy projektu z wg-gui na ToxicVPN (v0.3.0) i refaktoryzacją ścieżek oraz tabeli nftables.
+
 **Data wykonania (UTC):** `2026-11-26T16:53:30Z`  
 **Środowisko testowe:** rootless QEMU/KVM VM na Worker1 (`worker1-agent`), user-mode NAT (`127.0.0.1:2222-:22`, brak `bridge`/`macvlan`)  
 **Obraz bazowy:** `debian-13-genericcloud-amd64.qcow2`  

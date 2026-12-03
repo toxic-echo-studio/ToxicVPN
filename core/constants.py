@@ -1,16 +1,16 @@
-"""Wspolne stale warstwy uzytkownika wg-gui (1:1 z docs/CONTRACTS.md)."""
+"""Wspolne stale warstwy uzytkownika toxicvpn (1:1 z docs/CONTRACTS.md)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-APP_VERSION = "0.2.0"
-APP_REVISION_DATE = "2026-12-01"
+APP_VERSION = "0.3.0"
+APP_REVISION_DATE = "2026-12-03"
 HELPER_API_VERSION = 1
-HELPER_PATH = "/usr/libexec/wg-gui-helper"
-POLICY_PATH = "/usr/share/polkit-1/actions/org.wggui.helper.policy"
+HELPER_PATH = "/usr/libexec/toxicvpn-helper"
+POLICY_PATH = "/usr/share/polkit-1/actions/org.toxicecho.toxicvpn.helper.policy"
 
-VAR_LIB_DIR = Path("/var/lib/wg-gui")
+VAR_LIB_DIR = Path("/var/lib/toxicvpn")
 PROFILES_DIR = VAR_LIB_DIR / "profiles"
 MANIFEST_PATH = VAR_LIB_DIR / "manifest.json"
 SYS_CLASS_NET = Path("/sys/class/net")
@@ -61,9 +61,9 @@ ALLOWED_PEER_DIRECTIVES = (
     "persistentkeepalive",
 )
 
-MANAGED_BLOCK_BEGIN = "# --- BEGIN WG-GUI MANAGED ---"
-MANAGED_BLOCK_END = "# --- END WG-GUI MANAGED ---"
-DISABLED_DNS_PREFIX = "# WG-GUI-DISABLED-DNS: "
+MANAGED_BLOCK_BEGIN = "# --- BEGIN TOXICVPN MANAGED ---"
+MANAGED_BLOCK_END = "# --- END TOXICVPN MANAGED ---"
+DISABLED_DNS_PREFIX = "# TOXICVPN-DISABLED-DNS: "
 
 VALID_SPLIT_MODES = ("off", "exclude", "only_in_tunnel")
 VALID_DNS_MODES = ("tunnel", "custom", "system")

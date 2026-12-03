@@ -109,7 +109,7 @@ def build_desktop_entry(
             f"Icon={safe_icon}",
             "Terminal=false",
             "Categories=Network;",
-            f"X-WG-GUI-Split-Mode={split_mode}",
+            f"X-ToxicVPN-Split-Mode={split_mode}",
             "",
         ]
     )
@@ -160,7 +160,7 @@ def list_split_desktop_entries(applications_dir: Path = DEFAULT_APPLICATIONS_DIR
                     name = line.split("=", 1)[1]
                 elif line.startswith("Exec="):
                     exec_line = line.split("=", 1)[1]
-                elif line.startswith("X-WG-GUI-Split-Mode="):
+                elif line.startswith("X-ToxicVPN-Split-Mode="):
                     split_mode = line.split("=", 1)[1]
         except OSError:
             continue
@@ -190,7 +190,6 @@ def remove_desktop_entry(slug: str, applications_dir: Path = DEFAULT_APPLICATION
 # Skroty samej aplikacji ToxicVPN (Menu XFCE + Pulpit)
 # ==============================================================================
 APP_DESKTOP_FILENAME = "toxicvpn.desktop"
-LEGACY_APP_DESKTOP_FILENAME = "wg-gui.desktop"
 
 
 def _default_cmd_runner(argv: list[str]) -> tuple[int, str, str]:
@@ -242,9 +241,9 @@ def resolve_desktop_dir(
 
 def build_app_desktop_entry(app_dir: Path, python_bin: str = "/usr/bin/python3") -> str:
     """Generuje poprawny plik .desktop dla aplikacji ToxicVPN."""
-    entry_script = str(app_dir / "wg-gui.py")
+    entry_script = str(app_dir / "toxicvpn.py")
     png_icon = app_dir / "assets" / "toxicvpn-logo.png"
-    svg_icon = app_dir / "assets" / "wg-gui.svg"
+    svg_icon = app_dir / "assets" / "toxicvpn.svg"
     icon_path = str(png_icon if png_icon.is_file() else svg_icon)
     exec_line = f"{escape_desktop_exec_arg(python_bin)} {escape_desktop_exec_arg(entry_script)}"
     return "\n".join(
@@ -275,7 +274,7 @@ def get_app_shortcut_status(
     desktop_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> dict[str, Any]:
-    """Zwraca stan instalacji skrotow wg-gui w Menu XFCE i na Pulpicie."""
+    """Zwraca stan instalacji skrotow ToxicVPN w Menu XFCE i na Pulpicie."""
     home = home_dir or Path.home()
     apps_dir = applications_dir or (home / ".local" / "share" / "applications")
     desk_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=cmd_runner)
@@ -304,9 +303,6 @@ def install_app_menu_shortcut(
     run = cmd_runner or _default_cmd_runner
 
     apps_dir.mkdir(parents=True, exist_ok=True)
-    legacy = apps_dir / LEGACY_APP_DESKTOP_FILENAME
-    if legacy.is_file():
-        legacy.unlink()
     target = apps_dir / APP_DESKTOP_FILENAME
     target.write_text(build_app_desktop_entry(app_dir, python_bin=python_bin), encoding="utf-8")
     os.chmod(target, 0o644)
@@ -320,17 +316,16 @@ def remove_app_menu_shortcut(
     applications_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> bool:
-    """Usuwa ~/.local/share/applications/toxicvpn.desktop (oraz legacy) i odswieza baze menu."""
+    """Usuwa ~/.local/share/applications/toxicvpn.desktop i odswieza baze menu."""
     home = home_dir or Path.home()
     apps_dir = applications_dir or (home / ".local" / "share" / "applications")
     run = cmd_runner or _default_cmd_runner
 
     removed = False
-    for fname in (APP_DESKTOP_FILENAME, LEGACY_APP_DESKTOP_FILENAME):
-        target = apps_dir / fname
-        if target.is_file():
-            target.unlink()
-            removed = True
+    target = apps_dir / APP_DESKTOP_FILENAME
+    if target.is_file():
+        target.unlink()
+        removed = True
     if removed:
         run(["update-desktop-database", str(apps_dir)])
     return removed
@@ -352,9 +347,6 @@ def install_app_desktop_shortcut(
     if not target_dir.is_dir():
         raise FileNotFoundError(f"Katalog pulpitu nie istnieje: {target_dir}")
 
-    legacy = target_dir / LEGACY_APP_DESKTOP_FILENAME
-    if legacy.is_file():
-        legacy.unlink()
     content = build_app_desktop_entry(app_dir, python_bin=python_bin)
     target = target_dir / APP_DESKTOP_FILENAME
     target.write_text(content, encoding="utf-8")
@@ -371,17 +363,16 @@ def remove_app_desktop_shortcut(
     desktop_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> bool:
-    """Usuwa <desktop_dir>/toxicvpn.desktop (oraz legacy)."""
+    """Usuwa <desktop_dir>/toxicvpn.desktop."""
     home = home_dir or Path.home()
     run = cmd_runner or _default_cmd_runner
     target_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=run)
 
     removed = False
-    for fname in (APP_DESKTOP_FILENAME, LEGACY_APP_DESKTOP_FILENAME):
-        target = target_dir / fname
-        if target.is_file():
-            target.unlink()
-            removed = True
+    target = target_dir / APP_DESKTOP_FILENAME
+    if target.is_file():
+        target.unlink()
+        removed = True
     return removed
 
 
@@ -438,10 +429,7 @@ def list_installed_applications(
             continue
         for path in paths:
             fname = path.name
-            if fname.startswith(DESKTOP_PREFIX) or fname in (
-                APP_DESKTOP_FILENAME,
-                LEGACY_APP_DESKTOP_FILENAME,
-            ):
+            if fname.startswith(DESKTOP_PREFIX) or fname == APP_DESKTOP_FILENAME:
                 continue
             if fname in seen_ids:
                 continue

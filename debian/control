@@ -23,6 +23,6 @@ Depends:
  openresolv | resolvconf
 Recommends: network-manager
 Description: Stateless WireGuard configurator and monitor for Debian/XFCE
- ToxicVPN (wg-gui) is a stateless GTK3 desktop application for managing
+ ToxicVPN is a stateless GTK3 desktop application for managing
  WireGuard tunnels using native Linux primitives (wg-quick, systemd,
  nftables, policy routing, and wg-split group-based split tunneling).

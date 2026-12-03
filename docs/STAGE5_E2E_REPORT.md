@@ -1,5 +1,7 @@
 # wg-gui - Raport E2E z Poligonu Sieciowego (Debian 13 / Worker1)
 
+> **Uwaga historyczna:** Dokument ten rejestruje wynik testów z 2026-11-26 przed zmianą nazwy projektu z wg-gui na ToxicVPN (v0.3.0) i refaktoryzacją ścieżek oraz tabeli nftables.
+
 **Data wykonania (UTC):** `2026-11-26T17:47:05Z`  
 **Środowisko testowe:** rootless QEMU/KVM VM na Worker1 (`worker1-agent`), user-mode NAT (`127.0.0.1:2222-:22`, brak `bridge`/`macvlan`)  
 **System w VM:** `Debian GNU/Linux 13 (trixie)`, kernel `6.12.118+deb13-cloud-amd64`  

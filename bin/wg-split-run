@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - awaryjny fallback przy uruchomieniu st
     def t(key: str, **kwargs: Any) -> str:
         return key.format(**kwargs) if kwargs else key
 
-HELPER_PATH = "/usr/libexec/wg-gui-helper"
+HELPER_PATH = "/usr/libexec/toxicvpn-helper"
 SPLIT_GROUP = "wg-split"
 GATING_EXIT_CODE = 77
 FWMARK_SPLIT = 0x100
@@ -61,8 +61,8 @@ def _default_cmd_runner(argv: list[str]) -> SimpleCmdResult:
 class SplitRunEnv:
     """Wstrzykiwalne srodowisko dla testow jednostkowych wg-split-run."""
 
-    profiles_dir: Path = Path("/var/lib/wg-gui/profiles")
-    status_file: Path = Path("/run/wg-gui/status.json")
+    profiles_dir: Path = Path("/var/lib/toxicvpn/profiles")
+    status_file: Path = Path("/run/toxicvpn/status.json")
     sys_class_net: Path = Path("/sys/class/net")
     helper_path: str = HELPER_PATH
     cmd_runner: Callable[[list[str]], SimpleCmdResult] = _default_cmd_runner
@@ -172,7 +172,7 @@ def _check_split_routing_without_root(env: SplitRunEnv, profile: str) -> bool:
 
 
 def _fetch_helper_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
-    """Pobiera pelny status z wg-gui-helper; zwraca dict lub None przy bledzie/braku uprawnien."""
+    """Pobiera pelny status z toxicvpn-helper; zwraca dict lub None przy bledzie/braku uprawnien."""
     res = env.cmd_runner(["sudo", "-n", env.helper_path, "status"])
     if res.returncode != 0:
         return None
@@ -188,7 +188,7 @@ def _fetch_helper_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
 
 
 def _fetch_runtime_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
-    """Pobiera status z sudo -n helper status lub z /run/wg-gui/status.json + weryfikacja bez roota."""
+    """Pobiera status z sudo -n helper status lub z /run/toxicvpn/status.json + weryfikacja bez roota."""
     helper_data = _fetch_helper_status(env)
     if helper_data is not None:
         return helper_data

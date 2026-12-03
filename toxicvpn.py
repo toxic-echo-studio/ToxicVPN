@@ -65,7 +65,7 @@ def main() -> int:
             if self._window is None:
                 self._window = MainWindow(self, APP_DIR)
                 png_icon = APP_DIR / "assets" / "toxicvpn-logo.png"
-                svg_icon = APP_DIR / "assets" / "wg-gui.svg"
+                svg_icon = APP_DIR / "assets" / "toxicvpn.svg"
                 icon_path = png_icon if png_icon.is_file() else svg_icon
                 if icon_path.is_file():
                     try:

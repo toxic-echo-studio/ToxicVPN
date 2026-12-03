@@ -1,2 +1,2 @@
-usr/share/toxicvpn/wg-gui.py usr/bin/toxicvpn
+usr/share/toxicvpn/toxicvpn.py usr/bin/toxicvpn
 usr/share/toxicvpn/bin/wg-split-run usr/bin/wg-split-run

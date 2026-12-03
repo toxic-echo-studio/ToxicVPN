@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# wg-gui - Helper do rootless QEMU/KVM VM Debian 13 na Worker1 (konto agent)
+# toxicvpn - Helper do rootless QEMU/KVM VM Debian 13 na Worker1 (konto agent)
 # Siec wylacznie user-mode NAT (zgodnosc z firewallem IP-MAC w LAN).
 #
 # Podkomendy:
@@ -13,7 +13,7 @@
 # ==============================================================================
 set -euo pipefail
 
-VM_DIR="${VM_DIR:-/var/cache/worker/vm/wg-gui-deb13}"
+VM_DIR="${VM_DIR:-/var/cache/worker/vm/toxicvpn-deb13}"
 BASE_IMG="${VM_DIR}/debian-13-genericcloud-amd64.qcow2"
 OVERLAY_IMG="${VM_DIR}/overlay.qcow2"
 SEED_ISO="${VM_DIR}/seed.iso"
@@ -21,10 +21,10 @@ USER_DATA="${VM_DIR}/user-data"
 META_DATA="${VM_DIR}/meta-data"
 VM_SSH_KEY="${VM_SSH_KEY:-${VM_DIR}/vm_id_ed25519}"
 
-RUNTIME_DIR="${RUNTIME_DIR:-${XDG_RUNTIME_DIR:-${VM_DIR}/run}/wg-gui-vm}"
-CONSOLE_SOCK="${RUNTIME_DIR}/wg-gui-vm.sock"
-PID_FILE="${RUNTIME_DIR}/wg-gui-vm.pid"
-LOG_FILE="${RUNTIME_DIR}/wg-gui-vm.log"
+RUNTIME_DIR="${RUNTIME_DIR:-${XDG_RUNTIME_DIR:-${VM_DIR}/run}/toxicvpn-vm}"
+CONSOLE_SOCK="${RUNTIME_DIR}/toxicvpn-vm.sock"
+PID_FILE="${RUNTIME_DIR}/toxicvpn-vm.pid"
+LOG_FILE="${RUNTIME_DIR}/toxicvpn-vm.log"
 
 DEBIAN_CLOUD_URL="${DEBIAN_CLOUD_URL:-https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2}"
 SKIP_SHA512_VERIFY="${SKIP_SHA512_VERIFY:-0}"
@@ -88,7 +88,7 @@ ensure_ssh_keypair() {
     if [[ ! -f "$VM_SSH_KEY" || ! -f "${VM_SSH_KEY}.pub" ]]; then
         require_cmd ssh-keygen
         rm -f "$VM_SSH_KEY" "${VM_SSH_KEY}.pub"
-        ssh-keygen -q -t ed25519 -N "" -C "worker1-wg-gui-vm" -f "$VM_SSH_KEY"
+        ssh-keygen -q -t ed25519 -N "" -C "worker1-toxicvpn-vm" -f "$VM_SSH_KEY"
         chmod 600 "$VM_SSH_KEY"
     fi
     echo "${VM_SSH_KEY}.pub"
@@ -186,7 +186,7 @@ cmd_init() {
 
     cat > "$USER_DATA" <<EOF
 #cloud-config
-hostname: wg-gui-deb13
+hostname: toxicvpn-deb13
 manage_etc_hosts: true
 disable_root: false
 ssh_authorized_keys:
@@ -203,15 +203,15 @@ users:
       - ${pubkey_line}
 package_update: false
 write_files:
-  - path: /etc/wg-gui-test-vm
+  - path: /etc/toxicvpn-test-vm
     permissions: "0644"
     content: |
-      wg-gui-e2e-test-vm=1
+      toxicvpn-e2e-test-vm=1
 EOF
 
     cat > "$META_DATA" <<EOF
-instance-id: wg-gui-deb13-01
-local-hostname: wg-gui-deb13
+instance-id: toxicvpn-deb13-01
+local-hostname: toxicvpn-deb13
 EOF
 
     cloud-localds "$SEED_ISO" "$USER_DATA" "$META_DATA"
@@ -245,7 +245,7 @@ cmd_start() {
     rm -f "$CONSOLE_SOCK"
 
     local -a qemu_args=(
-        -name "wg-gui-deb13"
+        -name "toxicvpn-deb13"
         -enable-kvm
         -cpu host
         -smp "$VM_CPUS"

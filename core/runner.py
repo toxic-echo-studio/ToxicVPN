@@ -1,4 +1,4 @@
-"""Ustrukturyzowany wywolywacz wg-gui-helper (direct / sudo -n / pkexec + async)."""
+"""Ustrukturyzowany wywolywacz toxicvpn-helper (direct / sudo -n / pkexec + async)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ class ExecResult:
 
 @dataclasses.dataclass
 class RunnerResult:
-    """Ujednolicony wynik wywolania podkomendy wg-gui-helper."""
+    """Ujednolicony wynik wywolania podkomendy toxicvpn-helper."""
 
     ok: bool
     command: str
@@ -63,7 +63,7 @@ def _try_parse_helper_json(stdout: str) -> Optional[dict[str, Any]]:
 
 
 class HelperRunner:
-    """Bezpieczny klient CLI dla /usr/libexec/wg-gui-helper."""
+    """Bezpieczny klient CLI dla /usr/libexec/toxicvpn-helper."""
 
     def __init__(
         self,
@@ -111,7 +111,7 @@ class HelperRunner:
         try_sudo: bool = True,
         allow_pkexec: bool = True,
     ) -> RunnerResult:
-        """Uruchamia podkomende wg-gui-helper z poprawnym routingiem transportu."""
+        """Uruchamia podkomende toxicvpn-helper z poprawnym routingiem transportu."""
         full_args = [self.helper_path, command, *list(args)]
         stdin_text = json.dumps(stdin_json) if stdin_json is not None else None
 
@@ -216,7 +216,7 @@ class HelperRunner:
             else:
                 on_done(result)
 
-        thread = threading.Thread(target=_worker, name=f"wg-helper-{command}", daemon=True)
+        thread = threading.Thread(target=_worker, name=f"toxicvpn-helper-{command}", daemon=True)
         thread.start()
         return thread
 

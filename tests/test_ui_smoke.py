@@ -1,4 +1,4 @@
-"""Testy smoke i logiki prezentacyjnej UI dla wg-gui."""
+"""Testy smoke i logiki prezentacyjnej UI dla toxicvpn."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ class TestAssetsAndUiCompilation(unittest.TestCase):
         self.assertTrue(logo_png.is_file())
         self.assertTrue(logo_png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
 
-        svg_path = PROJECT_ROOT / "assets" / "wg-gui.svg"
+        svg_path = PROJECT_ROOT / "assets" / "toxicvpn.svg"
         tree = ET.parse(str(svg_path))
         root = tree.getroot()
         self.assertTrue(root.tag.endswith("svg"))
@@ -118,7 +118,7 @@ class TestAssetsAndUiCompilation(unittest.TestCase):
                 self.assertIn(selector, css_text)
 
     def test_py_compile_ui_and_entrypoint(self) -> None:
-        files = [PROJECT_ROOT / "wg-gui.py", *sorted((PROJECT_ROOT / "ui").glob("*.py"))]
+        files = [PROJECT_ROOT / "toxicvpn.py", *sorted((PROJECT_ROOT / "ui").glob("*.py"))]
         proc = subprocess.run(
             [sys.executable, "-m", "py_compile", *(str(p) for p in files)],
             capture_output=True,
@@ -128,7 +128,7 @@ class TestAssetsAndUiCompilation(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
 
     def test_gdk_require_version_before_repository_import(self) -> None:
-        files = [PROJECT_ROOT / "wg-gui.py", *sorted((PROJECT_ROOT / "ui").glob("*.py"))]
+        files = [PROJECT_ROOT / "toxicvpn.py", *sorted((PROJECT_ROOT / "ui").glob("*.py"))]
         for path in files:
             text = path.read_text(encoding="utf-8")
             if "from gi.repository" in text:
@@ -156,8 +156,8 @@ class TestAssetsAndUiCompilation(unittest.TestCase):
 
         smoke_code = (
             f"import importlib.util, sys; sys.path.insert(0, {str(PROJECT_ROOT)!r}); "
-            "spec = importlib.util.spec_from_file_location('wg_gui_entry', "
-            f"{str(PROJECT_ROOT / 'wg-gui.py')!r}); "
+            "spec = importlib.util.spec_from_file_location('toxicvpn_entry', "
+            f"{str(PROJECT_ROOT / 'toxicvpn.py')!r}); "
             "entry = importlib.util.module_from_spec(spec); spec.loader.exec_module(entry); "
             "entry._load_gtk3(); "
             "from ui import helpers, about_dialog, backup_dialog, diagnostics_view, profile_editor, split_tunnel_view, main_window; "

@@ -1,10 +1,10 @@
 # ==============================================================================
 # WZORCOWY ZESTAW REGUŁ WYKLUCZEŃ (.gitignore) DLA EKOSYSTEMU ANTYGRAVITY
-# + Reguły specyficzne dla projektu wg-gui
+# + Reguły specyficzne dla projektu ToxicVPN
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
-# 0. REGUŁY SPECYFICZNE DLA WG-GUI (KLUCZE WIREGUARD, BACKUPY, OBRAZY VM)
+# 0. REGUŁY SPECYFICZNE DLA TOXICVPN (KLUCZE WIREGUARD, BACKUPY, OBRAZY VM)
 # ------------------------------------------------------------------------------
 *.conf
 *.VPNbak*

@@ -1,31 +1,31 @@
 ================================================================================
-ToxicVPN (wg-gui) - Technical Documentation (EN)
+ToxicVPN - Technical Documentation (EN)
 Author: Toxic Echo studio (https://toxic-echo.studio)
 Target platform: Debian 13 (trixie) / XFCE (Python 3 + GTK 3)
 ================================================================================
 
 1. OVERVIEW AND ARCHITECTURE
 ----------------------------
-ToxicVPN (internal package and backend name: wg-gui) is a stateless desktop
+ToxicVPN is a stateless desktop
 application for managing WireGuard VPN tunnels on Linux. Instead of running a
 custom networking daemon, it orchestrates native Linux networking primitives:
   - wg-quick and systemd (wg-quick@<profile>.service)
-  - nftables (firewall table: table inet wg_gui)
+  - nftables (firewall table: table inet toxicvpn)
   - policy routing (ip rule / routing table 51825)
   - system groups (wg-split + sg) for per-process Split Tunneling
 
 Live kernel reads (wg, nft -j, /sys/class/net/, systemctl, ip rule) and
-non-secret profile metadata in /var/lib/wg-gui/ serve as the single source of
+non-secret profile metadata in /var/lib/toxicvpn/ serve as the single source of
 truth.
 
 Project directory layout:
-  wg-gui.py                  - GTK3 application entry point (org.toxicecho.toxicvpn)
+  toxicvpn.py                - GTK3 application entry point (org.toxicecho.toxicvpn)
   core/
     constants.py             - frozen constants (fwmark, paths, regexes, limits)
     conf_parser.py           - lossless .conf parser and managed-block generator
     desktop_gen.py           - XFCE Menu / Desktop shortcuts and wg-split-*.desktop
     i18n.py                  - PL/EN i18n engine (stdlib, ~/.config/toxicvpn/ui.json)
-    runner.py                - wg-gui-helper transport (direct / sudo -n / pkexec)
+    runner.py                - toxicvpn-helper transport (direct / sudo -n / pkexec)
     system_probe.py          - non-root system probing and diagnostics
     validator.py             - validation for profile names, IPv4, MTU, keepalive
   ui/
@@ -36,18 +36,20 @@ Project directory layout:
     backup_dialog.py         - backup timeline viewer from manifest.json
     about_dialog.py          - About dialog (ToxicVPN / Toxic Echo studio)
     helpers.py               - pure UI formatting and action-state logic
-  locales/
-    pl.json                  - Polish translation catalog (291 keys)
-    en.json                  - English translation catalog (291 keys)
+  locales/                   - translation catalog (313 keys)
+    pl.json                  - Polish translation catalog
+    en.json                  - English translation catalog
   assets/
     style.css                - dark GTK3 theme for XFCE
     toxicvpn-logo.png        - application icon and logo (96x96 RGBA)
-    wg-gui.svg               - fallback SVG icon
+    toxicvpn.svg             - fallback SVG icon
   bin/
     wg-split-run             - unprivileged wrapper running apps in wg-split group
   install/
-    wg-gui-helper            - single-file root backend (/usr/libexec/wg-gui-helper)
-    org.wggui.helper.policy  - Polkit policy (/usr/share/polkit-1/actions/)
+    toxicvpn-helper          - single-file root backend (/usr/libexec/toxicvpn-helper)
+    org.toxicecho.toxicvpn.helper.policy - Polkit policy (/usr/share/polkit-1/actions/)
+  debian/                    - Debian packaging metadata and scripts (toxicvpn)
+  packaging/                 - system toxicvpn.desktop file for .deb package
   scripts/
     stage0_probe.sh          - Stage 0 capability probe (nftables/iproute2)
     worker_vm_prep.sh        - Debian 13 test VM setup and lifecycle script
@@ -61,21 +63,21 @@ Project directory layout:
 - Private key isolation:
   WireGuard .conf files containing PrivateKey and PresharedKey stay exclusively
   in /etc/wireguard/ (root:root, 0700/0600). They are never written to
-  /var/lib/wg-gui/ and never printed to helper stdout.
+  /var/lib/toxicvpn/ and never printed to helper stdout.
 - Zero package management:
-  Neither the GUI nor wg-gui-helper ever invokes apt or dpkg. The Diagnostics
+  Neither the GUI nor toxicvpn-helper ever invokes apt or dpkg. The Diagnostics
   tab only reports missing packages and renders copyable commands.
 - Privilege separation (Polkit vs optional sudoers convenient mode):
   By default, every privileged operation requires Polkit (pkexec) using
   auth_admin (without _keep), so when convenient mode is disabled every
   up, down, switch, and reapply action prompts for the administrator password.
-  Optional convenient mode (/etc/sudoers.d/wg-gui) allows passwordless sudo -n
+  Optional convenient mode (/etc/sudoers.d/toxicvpn) allows passwordless sudo -n
   only for: status, up, down, switch, reapply.
   Note: when convenient mode is enabled, any process under your user account
   (including a browser running inside wg-split) can toggle the VPN tunnel.
   File-modifying and admin commands (save, adopt, delete, restore, autostart,
   convenient, emergency-reset) ALWAYS require Polkit.
-- Session Kill Switch (table inet wg_gui):
+- Session Kill Switch (table inet toxicvpn):
   Protects against leaks while a VPN session is active and during atomic
   profile switching (switch). It is not a permanent boot-time firewall when the
   VPN is turned off.
@@ -106,13 +108,13 @@ Project directory layout:
 - Multi-user warning:
   Designed for single-user workstations. If the user's primary group is the
   shared "users" group, Diagnostics shows a warning (other local users could
-  read /var/lib/wg-gui/).
+  read /var/lib/toxicvpn/).
 
 
 3. SYSTEM REQUIREMENTS AND INSTALLATION
 ---------------------------------------
 Installing from a release .deb package (Debian 13):
-  sudo apt install ./toxicvpn_0.2.0-1_all.deb
+  sudo apt install ./toxicvpn_0.3.0_all.deb
 
 Required packages on Debian 13 (trixie) / XFCE (manual source setup):
   sudo apt update && sudo apt install -y \
@@ -125,12 +127,12 @@ Debian 13 notes:
   - nft and resolvconf are installed under /usr/sbin/; system_probe and the
     helper automatically include /usr/local/sbin:/usr/sbin:/sbin in PATH.
 
-One-time Bootstrap (from the wg-gui/ project root):
+One-time Bootstrap (from the ToxicVPN/ project root):
   1. Install root backend and Polkit policy:
-     sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/libexec/wg-gui-helper
-     sudo install -o root -g root -m 0644 install/org.wggui.helper.policy /usr/share/polkit-1/actions/org.wggui.helper.policy
+     sudo install -o root -g root -m 0755 install/toxicvpn-helper /usr/libexec/toxicvpn-helper
+     sudo install -o root -g root -m 0644 install/org.toxicecho.toxicvpn.helper.policy /usr/share/polkit-1/actions/org.toxicecho.toxicvpn.helper.policy
   2. Create non-secret metadata directory:
-     sudo install -d -o root -g "$(id -gn)" -m 0750 /var/lib/wg-gui /var/lib/wg-gui/profiles
+     sudo install -d -o root -g "$(id -gn)" -m 0750 /var/lib/toxicvpn /var/lib/toxicvpn/profiles
   3. Optional Split Tunneling group setup:
      sudo groupadd -f wg-split
      sudo usermod -aG wg-split "$USER"
@@ -139,17 +141,16 @@ Important: After adding your user to wg-split, log out and log back in to your
 XFCE session so the group becomes active in os.getgroups().
 
 Updating helper and Polkit policy:
-  sudo install -o root -g root -m 0755 install/wg-gui-helper /usr/libexec/wg-gui-helper
-  sudo install -o root -g root -m 0644 install/org.wggui.helper.policy /usr/share/polkit-1/actions/org.wggui.helper.policy
+  sudo install -o root -g root -m 0755 install/toxicvpn-helper /usr/libexec/toxicvpn-helper
+  sudo install -o root -g root -m 0644 install/org.toxicecho.toxicvpn.helper.policy /usr/share/polkit-1/actions/org.toxicecho.toxicvpn.helper.policy
 
 Launching the application (with system Python 3 having python3-gi):
-  /usr/bin/python3 /path/to/wg-gui/wg-gui.py
+  /usr/bin/python3 /path/to/ToxicVPN/toxicvpn.py
 
 Application shortcuts (XFCE Menu and Desktop):
   Available from "Menu v" in the main window and in the "Diagnostics & Install"
   tab. Writes toxicvpn.desktop (0644 in ~/.local/share/applications/ and 0755
-  with metadata::xfce-exe-checksum on Desktop) and cleans up legacy
-  wg-gui.desktop files automatically.
+  with metadata::xfce-exe-checksum on Desktop).
 
 
 4. GRAPHICAL USER INTERFACE (GUI)
@@ -160,17 +161,17 @@ Top status card:
   - Buttons: Connect VPN / Disconnect VPN / Switch profile, Refresh rules
     (reapply), Check status (root), and "Menu v".
   - RX/TX telemetry (non-root read from /sys/class/net/) and nftables flag
-    badges (KS, IPv6, LAN, Split) parsed from the table inet wg_gui comment.
+    badges (KS, IPv6, LAN, Split) parsed from the table inet toxicvpn comment.
   - Expandable "Connection details" (Endpoint, handshake age, Public Key -
     wrapped and selectable).
-  - Red alarm banner if table inet wg_gui disappears while a tunnel is active.
+  - Red alarm banner if table inet toxicvpn disappears while a tunnel is active.
 
 Application menu ("Menu v"):
   - Add/remove XFCE Menu and Desktop shortcuts.
   - Interface language selector: Auto (system), Polski, English. Saved to
     ~/.config/toxicvpn/ui.json; displays a "Restart now" banner (restarts via
     os.execv).
-  - "About" dialog with logo, ToxicVPN title, and link to
+  - "About" dialog with logo, ToxicVPN title, version, revision date, and link to
     https://toxic-echo.studio.
 
 Four tabs:
@@ -182,7 +183,7 @@ Four tabs:
        an immutable .VPNbak0 backup).
      - Backups / Rollback: inspect manifest.json timeline, undo 1 or 2 steps,
        restore a selected step or original .VPNbak0.
-     - Delete profile: Archive (moves to .wg-gui-archive/) or Purge.
+     - Delete profile: Archive (moves to .toxicvpn-archive/) or Purge.
      - Toggles: Autostart (max 1 profile), Kill Switch, Block LAN, Block IPv6,
        Global IPv6 block, Block forwarded traffic (hook forward), DNS mode
        (Tunnel / Custom IPv4 / System), MTU (1280..1500), PersistentKeepalive
@@ -193,12 +194,12 @@ Four tabs:
      - Custom profiles (multi-peer or missing 0.0.0.0/0) have Split Tunneling
        locked.
      - Quick launcher and ~/.local/share/applications/wg-split-*.desktop
-       generator (with separate browser profile option and explicit gating flag).
+       generator (with separate browser profile option and explicit gating flag --expect-mode <exclude|only_in_tunnel>).
   3. Raw .conf Editor:
      - Live-validated user section editor paired with a read-only preview of
-       the managed block (# --- BEGIN WG-GUI MANAGED --- ... # --- END WG-GUI MANAGED ---).
+       the managed block (# --- BEGIN TOXICVPN MANAGED --- ... # --- END TOXICVPN MANAGED ---).
   4. Diagnostics & Install:
-     - Checks: wg-gui-helper (API v1), Polkit policy, running Polkit agent,
+     - Checks: toxicvpn-helper (API v1), Polkit policy, running Polkit agent,
        binaries (wg, wg-quick, nft, resolvconf, pkexec, sg), python3-gi/Gtk 3.0,
        primary group, wg-split group, local DNS stub.
      - Convenient mode (sudoers) toggle with security warning.
@@ -210,8 +211,8 @@ Four tabs:
 --------------------------------------
 Frozen constants (core/constants.py and docs/CONTRACTS.md):
   - HELPER_API_VERSION = 1
-  - HELPER_PATH = /usr/libexec/wg-gui-helper
-  - POLICY_PATH = /usr/share/polkit-1/actions/org.wggui.helper.policy
+  - HELPER_PATH = /usr/libexec/toxicvpn-helper
+  - POLICY_PATH = /usr/share/polkit-1/actions/org.toxicecho.toxicvpn.helper.policy
   - FWMARK_WG_QUICK = 0xca6c
   - FWMARK_SPLIT = 0x100
   - SPLIT_ROUTE_TABLE = 51825
@@ -220,7 +221,7 @@ Frozen constants (core/constants.py and docs/CONTRACTS.md):
   - Forbidden user .conf directives: PreUp, PostUp, PreDown, PostDown,
     SaveConfig, Table, FwMark
 
-wg-gui-helper subcommands (15 subcommands, JSON output):
+toxicvpn-helper subcommands (15 subcommands, JSON output):
   - Unprivileged: version
   - Status / tunnel (Polkit or convenient sudo -n):
     status [profile], up <profile>, down <profile>, switch <profile>, reapply <profile>
@@ -233,7 +234,7 @@ wg-gui-helper subcommands (15 subcommands, JSON output):
 
 User wrapper bin/wg-split-run:
   Usage:
-    wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]
+    wg-split-run [--require-vpn | --allow-without-vpn | --expect-mode <exclude|only_in_tunnel>] -- <cmd> [args...]
   Behavior:
     - Verifies wg-split group existence and membership in os.getgroups().
     - Without override flags, defaults to fail-closed: if any managed profile
@@ -247,10 +248,10 @@ User wrapper bin/wg-split-run:
 6. EMERGENCY RECOVERY, UNINSTALL AND TESTS
 ------------------------------------------
 Emergency recovery (immediately remove firewall table and routing rules):
-  sudo /usr/libexec/wg-gui-helper emergency-reset
+  sudo /usr/libexec/toxicvpn-helper emergency-reset
 
 Emergency 1-liner without helper:
-  sudo nft destroy table inet wg_gui 2>/dev/null || true
+  sudo nft destroy table inet toxicvpn 2>/dev/null || true
   while sudo ip -4 rule del fwmark 0x100 2>/dev/null; do :; done
   while sudo ip -6 rule del fwmark 0x100 2>/dev/null; do :; done
   sudo ip -4 route flush table 51825 2>/dev/null || true
@@ -258,35 +259,39 @@ Emergency 1-liner without helper:
 Full uninstall:
   # Note: if you enabled profile autostart in the GUI, disable it before uninstalling
   # (or run the loop below / sudo systemctl disable --now wg-quick@<profile>)
-  # so systemd will not try to invoke the removed wg-gui-helper on reboot.
+  # so systemd will not try to invoke the removed toxicvpn-helper on reboot.
   for u in /etc/systemd/system/multi-user.target.wants/wg-quick@*.service; do [ -e "$u" ] && sudo systemctl disable --now "$(basename "$u")" 2>/dev/null || true; done
-  sudo /usr/libexec/wg-gui-helper emergency-reset 2>/dev/null || true
-  sudo rm -f /usr/libexec/wg-gui-helper \
-    /usr/share/polkit-1/actions/org.wggui.helper.policy \
-    /etc/sudoers.d/wg-gui
-  sudo rm -rf /var/lib/wg-gui /run/wg-gui
+  sudo /usr/libexec/toxicvpn-helper emergency-reset 2>/dev/null || true
+  sudo rm -f /usr/libexec/toxicvpn-helper \
+    /usr/share/polkit-1/actions/org.toxicecho.toxicvpn.helper.policy \
+    /etc/sudoers.d/toxicvpn
+  sudo rm -rf /var/lib/toxicvpn /run/toxicvpn
   sudo groupdel wg-split 2>/dev/null || true
   rm -f ~/.local/share/applications/toxicvpn.desktop \
-    ~/.local/share/applications/wg-gui.desktop \
-    "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/toxicvpn.desktop" \
-    "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/wg-gui.desktop"
+    "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/toxicvpn.desktop"
   # Original configs prior to adoption/import remain in /etc/wireguard/*.conf.VPNbak0
 
 Local unit tests (stdlib unittest, zero system modifications):
-  ./.venv/bin/python -m py_compile wg-gui.py ui/*.py core/*.py install/wg-gui-helper bin/wg-split-run
+  ./.venv/bin/python -m py_compile toxicvpn.py ui/*.py core/*.py install/toxicvpn-helper bin/wg-split-run
   ./.venv/bin/python -m unittest discover -s tests -v
 
 E2E tests on Debian 13 test VM (QEMU/KVM):
   ./scripts/worker_vm_prep.sh init
   ./scripts/worker_vm_prep.sh start
   # inside VM as root:
-  bash /tmp/wg-gui-src/scripts/e2e_vm_test.sh /tmp/wg-gui-src
+  bash /tmp/toxicvpn-src/scripts/e2e_vm_test.sh /tmp/toxicvpn-src
   # after tests:
   ./scripts/worker_vm_prep.sh stop
 
 
 7. CHANGELOG
 ------------
+0.3.0 (2026-12-03):
+  - Full refactoring and consistency verification for ToxicVPN v0.3.0.
+  - Renamed from wg-gui to ToxicVPN.
+  - Updated system paths and project files.
+  - Added --expect-mode flag to wg-split-run.
+
 0.2.0 (2026-12-01):
   - Debian packaging layout added under debian/ and packaging/toxicvpn.desktop;
     helper path updated from /usr/local/libexec/wg-gui-helper to

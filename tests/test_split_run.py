@@ -45,8 +45,8 @@ class TestSplitRun(unittest.TestCase):
         self._init_i18n_patch.start()
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.profiles_dir = self.root / "var/lib/wg-gui/profiles"
-        self.status_file = self.root / "run/wg-gui/status.json"
+        self.profiles_dir = self.root / "var/lib/toxicvpn/profiles"
+        self.status_file = self.root / "run/toxicvpn/status.json"
         self.sys_net = self.root / "sys/class/net"
         self.profiles_dir.mkdir(parents=True)
         self.status_file.parent.mkdir(parents=True)
@@ -249,7 +249,7 @@ class TestSplitRun(unittest.TestCase):
         self.assertEqual(rc_route, 77)
 
     def test_expect_mode_and_nonroot_status_json_fallback(self) -> None:
-        # 1. Bez sudoers (convenient_nft_present=None), ale z /run/wg-gui/status.json + ip route/rule bez roota
+        # 1. Bez sudoers (convenient_nft_present=None), ale z /run/toxicvpn/status.json + ip route/rule bez roota
         self._enable_wg_iface("proton-pl")
         self.convenient_nft_present = None
         self.status_file.write_text(

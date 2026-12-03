@@ -47,7 +47,7 @@ class TestI18nCatalogsAndAst(unittest.TestCase):
     def test_all_ast_t_calls_exist_in_locales(self) -> None:
         pl_data = json.loads((LOCALES_DIR / "pl.json").read_text(encoding="utf-8"))
         py_files = [
-            PROJECT_ROOT / "wg-gui.py",
+            PROJECT_ROOT / "toxicvpn.py",
             PROJECT_ROOT / "bin" / "wg-split-run",
             *sorted((PROJECT_ROOT / "core").glob("*.py")),
             *sorted((PROJECT_ROOT / "ui").glob("*.py")),

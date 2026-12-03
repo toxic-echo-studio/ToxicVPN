@@ -3,7 +3,7 @@ set -e
 
 case "$1" in
     configure)
-        install -d -o root -g root -m 0750 /var/lib/wg-gui /var/lib/wg-gui/profiles
+        install -d -o root -g root -m 0750 /var/lib/toxicvpn /var/lib/toxicvpn/profiles
         if ! getent group wg-split >/dev/null 2>&1; then
             groupadd -r wg-split || true
         fi

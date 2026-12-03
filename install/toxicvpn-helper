@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""wg-gui-helper - jednoplikowy backend uprzywilejowany dla wg-gui.
+"""toxicvpn-helper - jednoplikowy backend uprzywilejowany dla toxicvpn.
 
 Korzysta wylacznie z biblioteki standardowej Pythona 3.
 Zgodny ze Specyfikacja v5.1 oraz zamrozonymi kontraktami (HELPER_API_VERSION = 1).
@@ -30,7 +30,7 @@ from typing import Any, Callable, Iterator, Optional
 # Stale globalne (zgodne z docs/CONTRACTS.md)
 # ==============================================================================
 HELPER_API_VERSION = 1
-HELPER_PATH = "/usr/libexec/wg-gui-helper"
+HELPER_PATH = "/usr/libexec/toxicvpn-helper"
 
 FWMARK_WG_QUICK = 0xca6c
 FWMARK_SPLIT = 0x100
@@ -84,9 +84,9 @@ ALLOWED_PEER_DIRECTIVES = (
     "persistentkeepalive",
 )
 
-MANAGED_BLOCK_BEGIN = "# --- BEGIN WG-GUI MANAGED ---"
-MANAGED_BLOCK_END = "# --- END WG-GUI MANAGED ---"
-DISABLED_DNS_PREFIX = "# WG-GUI-DISABLED-DNS: "
+MANAGED_BLOCK_BEGIN = "# --- BEGIN TOXICVPN MANAGED ---"
+MANAGED_BLOCK_END = "# --- END TOXICVPN MANAGED ---"
+DISABLED_DNS_PREFIX = "# TOXICVPN-DISABLED-DNS: "
 
 LAN_NETS = (
     "10.0.0.0/8",
@@ -104,7 +104,7 @@ VALID_SPLIT_MODES = ("off", "exclude", "only_in_tunnel")
 VALID_DNS_MODES = ("tunnel", "custom", "system")
 
 _NFT_COMMENT_RE = re.compile(
-    r"^wg-gui:v1:profile=([a-zA-Z0-9_-]+):mode=(off|exclude|only_in_tunnel|switching)"
+    r"^toxicvpn:v1:profile=([a-zA-Z0-9_-]+):mode=(off|exclude|only_in_tunnel|switching)"
     r":ks=([01]):lan_block=([01]):ipv6_block=([01])$"
 )
 
@@ -168,9 +168,9 @@ class HelperEnv:
     """
 
     wg_dir: Path = Path("/etc/wireguard")
-    state_dir: Path = Path("/var/lib/wg-gui")
-    run_dir: Path = Path("/run/wg-gui")
-    sudoers_file: Path = Path("/etc/sudoers.d/wg-gui")
+    state_dir: Path = Path("/var/lib/toxicvpn")
+    run_dir: Path = Path("/run/toxicvpn")
+    sudoers_file: Path = Path("/etc/sudoers.d/toxicvpn")
     sys_class_net: Path = Path("/sys/class/net")
     nm_resolv_conf: Path = Path("/run/NetworkManager/resolv.conf")
     helper_path: str = HELPER_PATH
@@ -195,7 +195,7 @@ class HelperEnv:
 
     @property
     def archive_dir(self) -> Path:
-        return self.wg_dir / ".wg-gui-archive"
+        return self.wg_dir / ".toxicvpn-archive"
 
     @property
     def switching_file(self) -> Path:
@@ -444,7 +444,7 @@ def parse_and_validate_conf(raw_text: str, *, allow_disabled_dns: bool = True) -
             if in_managed or managed_blocks_seen > 0:
                 raise HelperError(
                     "FORBIDDEN_DIRECTIVE",
-                    "Wykryto zagniezdzony lub zduplikowany blok WG-GUI MANAGED.",
+                    "Wykryto zagniezdzony lub zduplikowany blok TOXICVPN MANAGED.",
                 )
             in_managed = True
             managed_blocks_seen += 1
@@ -453,7 +453,7 @@ def parse_and_validate_conf(raw_text: str, *, allow_disabled_dns: bool = True) -
             if not in_managed:
                 raise HelperError(
                     "FORBIDDEN_DIRECTIVE",
-                    "Wykryto znacznik END WG-GUI MANAGED bez pasujacego BEGIN.",
+                    "Wykryto znacznik END TOXICVPN MANAGED bez pasujacego BEGIN.",
                 )
             in_managed = False
             continue
@@ -464,7 +464,7 @@ def parse_and_validate_conf(raw_text: str, *, allow_disabled_dns: bool = True) -
     if in_managed:
         raise HelperError(
             "FORBIDDEN_DIRECTIVE",
-            "Wykryto niedomkniety blok WG-GUI MANAGED.",
+            "Wykryto niedomkniety blok TOXICVPN MANAGED.",
         )
 
     interface_count = 0
@@ -481,31 +481,31 @@ def parse_and_validate_conf(raw_text: str, *, allow_disabled_dns: bool = True) -
             if not allow_disabled_dns:
                 raise HelperError(
                     "FORBIDDEN_DIRECTIVE",
-                    "Prefiks WG-GUI-DISABLED-DNS jest niedozwolony przy imporcie.",
+                    "Prefiks TOXICVPN-DISABLED-DNS jest niedozwolony przy imporcie.",
                 )
             if current_section != "interface":
                 raise HelperError(
                     "FORBIDDEN_DIRECTIVE",
-                    "Prefiks WG-GUI-DISABLED-DNS moze wystepowac tylko w sekcji [Interface].",
+                    "Prefiks TOXICVPN-DISABLED-DNS moze wystepowac tylko w sekcji [Interface].",
                 )
             rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
             if "=" not in rest:
                 raise HelperError(
                     "FORBIDDEN_DIRECTIVE",
-                    "Niepoprawny format linii WG-GUI-DISABLED-DNS.",
+                    "Niepoprawny format linii TOXICVPN-DISABLED-DNS.",
                 )
             k, v = rest.split("=", 1)
             if k.strip().lower() != "dns":
                 raise HelperError(
                     "FORBIDDEN_DIRECTIVE",
-                    f"Niedozwolona dyrektywa w WG-GUI-DISABLED-DNS: {k.strip()}",
+                    f"Niedozwolona dyrektywa w TOXICVPN-DISABLED-DNS: {k.strip()}",
                 )
             try:
                 _parse_dns_ip_list(v)
             except ValueError as exc:
                 raise HelperError(
                     "FORBIDDEN_DIRECTIVE",
-                    "Niepoprawna lista adresow IP w linii WG-GUI-DISABLED-DNS.",
+                    "Niepoprawna lista adresow IP w linii TOXICVPN-DISABLED-DNS.",
                 ) from exc
             if extracted_dns is None:
                 extracted_dns = _extract_first_ipv4(v)
@@ -643,14 +643,14 @@ def render_managed_conf(
             if stripped.startswith(DISABLED_DNS_PREFIX):
                 rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
                 if "=" not in rest:
-                    raise HelperError("FORBIDDEN_DIRECTIVE", "Niepoprawna linia WG-GUI-DISABLED-DNS.")
+                    raise HelperError("FORBIDDEN_DIRECTIVE", "Niepoprawna linia TOXICVPN-DISABLED-DNS.")
                 k, v = rest.split("=", 1)
                 if k.strip().lower() != "dns":
-                    raise HelperError("FORBIDDEN_DIRECTIVE", f"Niedozwolona dyrektywa w WG-GUI-DISABLED-DNS: {k.strip()}")
+                    raise HelperError("FORBIDDEN_DIRECTIVE", f"Niedozwolona dyrektywa w TOXICVPN-DISABLED-DNS: {k.strip()}")
                 try:
                     ips = _parse_dns_ip_list(v)
                 except ValueError as exc:
-                    raise HelperError("FORBIDDEN_DIRECTIVE", "Niepoprawna lista adresow IP w WG-GUI-DISABLED-DNS.") from exc
+                    raise HelperError("FORBIDDEN_DIRECTIVE", "Niepoprawna lista adresow IP w TOXICVPN-DISABLED-DNS.") from exc
                 rebuilt_dns = f"DNS = {', '.join(ips)}"
                 if not disable_orig_dns:
                     out_lines.append(rebuilt_dns)
@@ -716,9 +716,9 @@ def build_nft_comment(
     block_lan: bool,
     block_ipv6: bool,
 ) -> str:
-    """Buduje komentarz metadanych wg-gui:v1:... dla table inet wg_gui."""
+    """Buduje komentarz metadanych toxicvpn:v1:... dla table inet toxicvpn."""
     return (
-        f"wg-gui:v1:profile={profile}:mode={mode}"
+        f"toxicvpn:v1:profile={profile}:mode={mode}"
         f":ks={1 if kill_switch else 0}"
         f":lan_block={1 if block_lan else 0}"
         f":ipv6_block={1 if block_ipv6 else 0}"
@@ -726,7 +726,7 @@ def build_nft_comment(
 
 
 def parse_nft_comment(comment: str) -> Optional[dict[str, Any]]:
-    """Parsuje komentarz wg-gui:v1:... z table.comment."""
+    """Parsuje komentarz toxicvpn:v1:... z table.comment."""
     match = _NFT_COMMENT_RE.match(comment.strip())
     if not match:
         return None
@@ -740,11 +740,11 @@ def parse_nft_comment(comment: str) -> Optional[dict[str, Any]]:
 
 
 def build_switching_nft_script(target_profile: str, block_forward: bool = False) -> str:
-    """Generuje przejsciowa tabele inet wg_gui (mode=switching) z Kill Switchem."""
+    """Generuje przejsciowa tabele inet toxicvpn (mode=switching) z Kill Switchem."""
     comment = build_nft_comment(target_profile, "switching", True, False, True)
     lines = [
-        "destroy table inet wg_gui",
-        "table inet wg_gui {",
+        "destroy table inet toxicvpn",
+        "table inet toxicvpn {",
         f'    comment "{comment}"',
         "    chain filter_out {",
         "        type filter hook output priority 0; policy accept;",
@@ -926,9 +926,9 @@ def build_nft_script(
         return block
 
     lines = [
-        "destroy table inet wg_gui",
+        "destroy table inet toxicvpn",
         f"define LAN_NETS = {{ {lan_set} }}",
-        "table inet wg_gui {",
+        "table inet toxicvpn {",
         f'    comment "{comment}"',
     ]
     lines.extend(_fmt_chain("route_out", "type route hook output priority -150; policy accept;", route_rules))
@@ -950,10 +950,10 @@ def build_nft_script(
 
 
 # ==============================================================================
-# Glowna klasa backendu WgGuiHelper
+# Glowna klasa backendu ToxicVpnHelper
 # ==============================================================================
-class WgGuiHelper:
-    """Implementacja wszystkich 15 podkomend wg-gui-helper."""
+class ToxicVpnHelper:
+    """Implementacja wszystkich 15 podkomend toxicvpn-helper."""
 
     def __init__(self, env: Optional[HelperEnv] = None) -> None:
         self.env = env or HelperEnv()
@@ -1352,7 +1352,7 @@ class WgGuiHelper:
             return validate_ipv4(settings["custom_dns"], "custom_dns")
         if settings.get("tunnel_dns"):
             return validate_ipv4(settings["tunnel_dns"], "tunnel_dns")
-        # Fallback: parsuj # WG-GUI-DISABLED-DNS: z pliku .conf
+        # Fallback: parsuj # TOXICVPN-DISABLED-DNS: z pliku .conf
         conf_path = self.env.wg_dir / f"{profile}.conf"
         if conf_path.exists():
             raw = safe_read_root_file(conf_path, self.env)
@@ -1517,7 +1517,7 @@ class WgGuiHelper:
                     ):
                         raise HelperError(
                             "INTERNAL_ERROR",
-                            f"Wykryto kolizje routingu IPv4 (regula kolidujaca z wg-gui): {s}",
+                            f"Wykryto kolizje routingu IPv4 (regula kolidujaca z toxicvpn): {s}",
                         )
             t4 = self._run_cmd(["ip", "-4", "route", "show", "table", str(SPLIT_ROUTE_TABLE)])
             if t4.returncode == 0 and any(ln.strip() for ln in t4.stdout.splitlines()):
@@ -1559,7 +1559,7 @@ class WgGuiHelper:
         if not force_legacy:
             return
 
-        # Tryb awaryjny (emergency-reset bez pliku stanu): usuwa tylko dokladne selektory wg-gui
+        # Tryb awaryjny (emergency-reset bez pliku stanu): usuwa tylko dokladne selektory toxicvpn
         for family in ("-4", "-6"):
             for _ in range(16):
                 list_res = self._run_cmd(["ip", family, "rule", "show"])
@@ -1590,7 +1590,7 @@ class WgGuiHelper:
         self._run_cmd(["ip", "-6", "route", "flush", "table", str(SPLIT_ROUTE_TABLE)])
 
     def _read_nft_status_full(self) -> tuple[bool, Optional[dict[str, Any]], Optional[dict[str, Any]]]:
-        res = self._run_cmd(["nft", "-j", "list", "table", "inet", "wg_gui"])
+        res = self._run_cmd(["nft", "-j", "list", "table", "inet", "toxicvpn"])
         if res.returncode != 0:
             return False, None, None
         try:
@@ -1599,7 +1599,7 @@ class WgGuiHelper:
             return True, None, None
         for item in parsed.get("nftables", []):
             tbl = item.get("table")
-            if tbl and tbl.get("name") == "wg_gui":
+            if tbl and tbl.get("name") == "toxicvpn":
                 comment = tbl.get("comment")
                 if isinstance(comment, str):
                     return True, parse_nft_comment(comment), parsed
@@ -2116,7 +2116,7 @@ class WgGuiHelper:
 
         except Exception:
             # Rollback wszystkiego
-            self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
+            self._run_cmd(["nft", "destroy", "table", "inet", "toxicvpn"])
             self._cleanup_split_routing(force_legacy=True)
             self._restore_all_rp_filters()
             with contextlib.suppress(OSError):
@@ -2163,7 +2163,7 @@ class WgGuiHelper:
 
         if not switching:
             try:
-                res = self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
+                res = self._run_cmd(["nft", "destroy", "table", "inet", "toxicvpn"])
                 if res.returncode == 0:
                     nft_removed = True
                 else:
@@ -2764,7 +2764,7 @@ class WgGuiHelper:
         username, _ = resolve_pkexec_user(self.env)
         hp = self.env.helper_path
         sudoers_content = (
-            "# Managed by wg-gui-helper (convenient mode)\n"
+            "# Managed by toxicvpn-helper (convenient mode)\n"
             f"Defaults:{username} !requiretty\n"
             f"{username} ALL=(root) NOPASSWD: {hp} status\n"
             f"{username} ALL=(root) NOPASSWD: {hp} status *\n"
@@ -2775,7 +2775,7 @@ class WgGuiHelper:
         )
 
         ensure_dir(self.env.sudoers_file.parent, 0o750)
-        tmp_path = self.env.sudoers_file.parent / f".wg-gui.tmp.{os.getpid()}.{secrets.token_hex(6)}"
+        tmp_path = self.env.sudoers_file.parent / f".toxicvpn.tmp.{os.getpid()}.{secrets.token_hex(6)}"
         fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o440)
         try:
             os.write(fd, sudoers_content.encode("utf-8"))
@@ -2812,7 +2812,7 @@ class WgGuiHelper:
                 self._run_cmd(["systemctl", "stop", f"wg-quick@{prof}"])
 
         with self._acquire_lock("ctl.lock"), self._acquire_lock("hook.lock"):
-            nft_res = self._run_cmd(["nft", "destroy", "table", "inet", "wg_gui"])
+            nft_res = self._run_cmd(["nft", "destroy", "table", "inet", "toxicvpn"])
             nft_removed = nft_res.returncode == 0
 
             with contextlib.suppress(OSError):
@@ -2948,7 +2948,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if cli_args and cli_args[0] in ("save", "adopt") and not sys.stdin.isatty():
         stdin_text = sys.stdin.read()
 
-    helper = WgGuiHelper(HelperEnv())
+    helper = ToxicVpnHelper(HelperEnv())
     rc, response = helper.dispatch(cli_args, stdin_text=stdin_text)
     sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
     sys.stdout.flush()

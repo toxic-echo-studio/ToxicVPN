@@ -1,9 +1,9 @@
-# wg-gui - Zamrożone Kontrakty API i Struktur Danych
+# toxicvpn - Zamrożone Kontrakty API i Struktur Danych
 
 **Wersja dokumentu:** `1.0` (zgodna ze Specyfikacją `v5.1`)  
 **Wersja API helpera:** `HELPER_API_VERSION = 1`
 
-Ten dokument definiuje zamrożone stałe, schematy plików JSON oraz kontrakty CLI dla `wg-gui-helper` i `wg-split-run`. Zmiana dowolnego z poniższych pól lub kodów wymaga podbicia wersji schematu lub `HELPER_API_VERSION`.
+Ten dokument definiuje zamrożone stałe, schematy plików JSON oraz kontrakty CLI dla `toxicvpn-helper` i `wg-split-run`. Zmiana dowolnego z poniższych pól lub kodów wymaga podbicia wersji schematu lub `HELPER_API_VERSION`.
 
 ---
 
@@ -11,7 +11,7 @@ Ten dokument definiuje zamrożone stałe, schematy plików JSON oraz kontrakty C
 
 ```python
 HELPER_API_VERSION = 1
-HELPER_PATH = "/usr/libexec/wg-gui-helper"
+HELPER_PATH = "/usr/libexec/toxicvpn-helper"
 
 FWMARK_WG_QUICK = 0xca6c
 FWMARK_SPLIT = 0x100
@@ -42,9 +42,9 @@ FORBIDDEN_CONF_DIRECTIVES = (
     "fwmark",
 )
 
-MANAGED_BLOCK_BEGIN = "# --- BEGIN WG-GUI MANAGED ---"
-MANAGED_BLOCK_END = "# --- END WG-GUI MANAGED ---"
-DISABLED_DNS_PREFIX = "# WG-GUI-DISABLED-DNS: "
+MANAGED_BLOCK_BEGIN = "# --- BEGIN TOXICVPN MANAGED ---"
+MANAGED_BLOCK_END = "# --- END TOXICVPN MANAGED ---"
+DISABLED_DNS_PREFIX = "# TOXICVPN-DISABLED-DNS: "
 
 LAN_NETS = (
     "10.0.0.0/8",
@@ -61,32 +61,32 @@ CGNAT_NETS = (
 
 ---
 
-## 2. Format komentarza metadanych w `table inet wg_gui`
+## 2. Format komentarza metadanych w `table inet toxicvpn`
 
 ### 2.1. Dokładny format stringu
 ```text
-wg-gui:v1:profile=<P>:mode=<off|exclude|only_in_tunnel|switching>:ks=<0|1>:lan_block=<0|1>:ipv6_block=<0|1>
+toxicvpn:v1:profile=<P>:mode=<off|exclude|only_in_tunnel|switching>:ks=<0|1>:lan_block=<0|1>:ipv6_block=<0|1>
 ```
 
 Przykłady:
-- `wg-gui:v1:profile=proton-pl:mode=off:ks=1:lan_block=0:ipv6_block=1`
-- `wg-gui:v1:profile=proton-pl:mode=exclude:ks=1:lan_block=1:ipv6_block=1`
-- `wg-gui:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1`
-- `wg-gui:v1:profile=proton-pl:mode=switching:ks=1:lan_block=0:ipv6_block=1`
+- `toxicvpn:v1:profile=proton-pl:mode=off:ks=1:lan_block=0:ipv6_block=1`
+- `toxicvpn:v1:profile=proton-pl:mode=exclude:ks=1:lan_block=1:ipv6_block=1`
+- `toxicvpn:v1:profile=proton-pl:mode=only_in_tunnel:ks=1:lan_block=0:ipv6_block=1`
+- `toxicvpn:v1:profile=proton-pl:mode=switching:ks=1:lan_block=0:ipv6_block=1`
 
 ### 2.2. Lokalizacja komentarza w `nftables` (zamrożona po Etapie 0)
-- **Położenie jedyne i obowiązkowe:** bezpośrednio na obiekcie tabeli `table inet wg_gui` (zweryfikowane empirycznie na Debian 13 / `nftables v1.1.3` w `docs/STAGE0_REPORT.md`):
+- **Położenie jedyne i obowiązkowe:** bezpośrednio na obiekcie tabeli `table inet toxicvpn` (zweryfikowane empirycznie na Debian 13 / `nftables v1.1.3` w `docs/STAGE0_REPORT.md`):
   ```nft
-  table inet wg_gui {
-      comment "wg-gui:v1:profile=proton-pl:mode=exclude:ks=1:lan_block=0:ipv6_block=1"
+  table inet toxicvpn {
+      comment "toxicvpn:v1:profile=proton-pl:mode=exclude:ks=1:lan_block=0:ipv6_block=1"
       ...
   }
   ```
-- Parser komendy `status` odczytuje obiekt `table` z wyniku `nft -j list table inet wg_gui` i parsuje pole `table.comment`.
+- Parser komendy `status` odczytuje obiekt `table` z wyniku `nft -j list table inet toxicvpn` i parsuje pole `table.comment`.
 
 ---
 
-## 3. Schemat `/var/lib/wg-gui/profiles/<profil>.json`
+## 3. Schemat `/var/lib/toxicvpn/profiles/<profil>.json`
 
 Plik nietajnych metadanych pojedynczego profilu (`root:<user_primary_group>`, `0640`). Nigdy nie zawiera kluczy prywatnych.
 
@@ -135,7 +135,7 @@ Przykład:
 
 ---
 
-## 4. Schemat `/var/lib/wg-gui/manifest.json`
+## 4. Schemat `/var/lib/toxicvpn/manifest.json`
 
 Dziennik operacji na profilach i historii kopii krokowych (`root:<user_primary_group>`, `0640`).
 
@@ -175,7 +175,7 @@ Przykład:
 
 ---
 
-## 5. Schemat `/run/wg-gui/rp_filter_<dev>.json`
+## 5. Schemat `/run/toxicvpn/rp_filter_<dev>.json`
 
 Ulubiony zapis oryginalnej wartości `net.ipv4.conf.<dev>.rp_filter` (`root:root`, `0600`). Tworzony wyłącznie, jeśli plik jeszcze nie istnieje.
 
@@ -195,10 +195,10 @@ Ulubiony zapis oryginalnej wartości `net.ipv4.conf.<dev>.rp_filter` (`root:root
 
 ---
 
-## 6. Kontrakt CLI i JSON dla `wg-gui-helper`
+## 6. Kontrakt CLI i JSON dla `toxicvpn-helper`
 
 ### 6.1. Wspólna obwiednia odpowiedzi na `stdout`
-Każda podkomenda `wg-gui-helper` wypisuje na `stdout` pojedynczy obiekt JSON (kodowanie UTF-8). Logi diagnostyczne (jeśli wystąpią) kierowane są wyłącznie na `stderr`.
+Każda podkomenda `toxicvpn-helper` wypisuje na `stdout` pojedynczy obiekt JSON (kodowanie UTF-8). Logi diagnostyczne (jeśli wystąpią) kierowane są wyłącznie na `stderr`.
 
 **Sukces (exit code `0`):**
 ```json
@@ -228,11 +228,11 @@ Każda podkomenda `wg-gui-helper` wypisuje na `stdout` pojedynczy obiekt JSON (k
 | `INVALID_ARGS` | Nieprawidłowa liczba lub format argumentów CLI / JSON na `stdin` |
 | `INVALID_PROFILE_NAME` | Nazwa profilu nie spełnia `PROFILE_NAME_REGEX` lub jest na `FORBIDDEN_PROFILE_NAMES` |
 | `FORBIDDEN_DIRECTIVE` | Plik `.conf` zawiera zabronioną dyrektywę z `FORBIDDEN_CONF_DIRECTIVES` |
-| `UNMANAGED_WG_ACTIVE` | Wykryto aktywny interfejs WireGuard niezarządzany przez `wg-gui` |
+| `UNMANAGED_WG_ACTIVE` | Wykryto aktywny interfejs WireGuard niezarządzany przez `toxicvpn` |
 | `SPLIT_GROUP_MISSING` | Brak grupy systemowej `wg-split` przy próbie aktywacji trybu `exclude` / `only_in_tunnel` |
 | `CONFLICT_IFACE` | Nazwa profilu koliduje z istniejącym w systemie interfejsem nie-WG |
 | `LOCK_ERROR` | Nie udało się pozyskać blokady `ctl.lock` lub `hook.lock` |
-| `NFT_ERROR` | Błąd wywołania `nft` lub weryfikacji reguł `table inet wg_gui` |
+| `NFT_ERROR` | Błąd wywołania `nft` lub weryfikacji reguł `table inet toxicvpn` |
 | `SYSTEMCTL_ERROR` | Błąd operacji `systemctl` (`start`/`stop`/`enable`/`disable`) |
 | `NOT_FOUND` | Nie znaleziono profilu, kopii zapasowej lub wpisu `step_id` |
 | `PERMISSION_ERROR` | Błąd uprawnień, tożsamości `PKEXEC_UID`, symlinku lub `visudo -cf` |
@@ -242,7 +242,7 @@ Każda podkomenda `wg-gui-helper` wypisuje na `stdout` pojedynczy obiekt JSON (k
 
 | # | Podkomenda i arność | `stdin` | Schemat `data` (sukces) |
 |---|---|---|---|
-| 1 | `version` (0 arg.) | brak | `{"api_version": 1, "helper_path": "/usr/libexec/wg-gui-helper"}` |
+| 1 | `version` (0 arg.) | brak | `{"api_version": 1, "helper_path": "/usr/libexec/toxicvpn-helper"}` |
 | 2 | `status [profil]` (0 lub 1 arg.) | brak | `{"active_interfaces": [...], "managed_profiles": [...], "nft_table_present": bool, "nft_rule_loss_detected": bool, "nft_meta": dict \| null, "unmanaged_wg_active": bool, "autostart_profile": str \| null, "convenient_mode": bool, "profile_detail": dict \| null}` |
 | 3 | `up <profil>` (1 arg.) | brak | `{"profile": str, "active": true}` |
 | 4 | `down <profil>` (1 arg.) | brak | `{"profile": str, "active": false}` |
@@ -255,25 +255,25 @@ Każda podkomenda `wg-gui-helper` wypisuje na `stdout` pojedynczy obiekt JSON (k
 | 11 | `delete <profil> <archive\|purge>` (2 arg.) | brak | `{"profile": str, "mode": "archive" \| "purge", "archived_to": str \| null, "step_id": int}` |
 | 12 | `restore <profil> original` (2 arg.) lub `restore <profil> back <N>` (3 arg.) lub `restore <profil> step <STEP_ID>` (3 arg.) | brak | `{"profile": str, "restored_from": str, "step_id": int}` |
 | 13 | `autostart <profil> <on\|off>` (2 arg.) | brak | `{"enabled": bool, "profile": str \| null}` |
-| 14 | `convenient on` (1 arg.) lub `convenient off` (1 arg.) | brak | `{"enabled": bool, "sudoers_file": "/etc/sudoers.d/wg-gui"}` |
+| 14 | `convenient on` (1 arg.) lub `convenient off` (1 arg.) | brak | `{"enabled": bool, "sudoers_file": "/etc/sudoers.d/toxicvpn"}` |
 | 15 | `emergency-reset` (0 arg.) | brak | `{"stopped_interfaces": [str], "nft_removed": bool, "rules_cleaned": bool, "rp_filter_restored": [str]}` |
 
 Uwagi do `status`:
 - Wywołanie `status` bez argumentów lub z pustym argumentem `""` zwraca pełny stan systemu (`profile_detail: null`).
 - Wywołanie `status <profil>` dołącza dodatkowo szczegółowe nietajne dane wybranego profilu w `profile_detail`.
 
-### 6.4. Dokładny szablon `/etc/sudoers.d/wg-gui`
+### 6.4. Dokładny szablon `/etc/sudoers.d/toxicvpn`
 Plik tworzony z uprawnieniami `root:root`, tryb `0440`, wyłącznie po pozytywnym przejściu `visudo -cf`:
 
 ```sudoers
-# Managed by wg-gui-helper (convenient mode)
+# Managed by toxicvpn-helper (convenient mode)
 Defaults:<USERNAME> !requiretty
-<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper status
-<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper status *
-<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper up *
-<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper down *
-<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper switch *
-<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/wg-gui-helper reapply *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/toxicvpn-helper status
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/toxicvpn-helper status *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/toxicvpn-helper up *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/toxicvpn-helper down *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/toxicvpn-helper switch *
+<USERNAME> ALL=(root) NOPASSWD: /usr/libexec/toxicvpn-helper reapply *
 ```
 
 Zabezpieczenia:
@@ -286,10 +286,10 @@ Zabezpieczenia:
 
 ### 7.1. Składnia
 ```text
-wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]
+wg-split-run [--require-vpn | --allow-without-vpn | --expect-mode <exclude|only_in_tunnel>] -- <cmd> [args...]
 ```
 
-- Flagi `--require-vpn` i `--allow-without-vpn` wzajemnie się wykluczają (podanie obu naraz kończy się błędem składni i kodem wyjścia `2`).
+- Flagi `--require-vpn`, `--allow-without-vpn` oraz `--expect-mode` wzajemnie się wykluczają (podanie więcej niż jednej naraz kończy się błędem składni i kodem wyjścia `2`).
 - Separator `--` jest obowiązkowy przed poleceniem docelowym `<cmd>`.
 
 ### 7.2. Logika gatingu i uruchomienia
@@ -297,7 +297,8 @@ wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]
 2. Decyzja:
    - `--require-vpn`: jeśli brak aktywnego interfejsu WG, wypisz komunikat na `stderr` (oraz opcjonalnie powiadomienie desktopowe `notify-send`) i zakończ z kodem `77`.
    - `--allow-without-vpn`: uruchom `<cmd>` niezależnie od stanu VPN.
-   - Brak flagi (fallback fail-closed): sprawdź nietajne pliki `/var/lib/wg-gui/profiles/*.json`. Jeśli którykolwiek profil ma `"split_mode": "only_in_tunnel"` i brak aktywnego interfejsu WG, zablokuj start z kodem `77`. W przeciwnym razie uruchom `<cmd>`.
+   - `--expect-mode <mode>`: sprawdza czy aktywny profil ma oczekiwany tryb. Dla `only_in_tunnel` wymaga aktywnego VPN. Dla `exclude` pozwala na brak VPN, chyba że aktywny jest inny tryb.
+   - Brak flagi (fallback fail-closed): sprawdź nietajne pliki `/var/lib/toxicvpn/profiles/*.json`. Jeśli którykolwiek profil ma `"split_mode": "only_in_tunnel"` i brak aktywnego interfejsu WG, zablokuj start z kodem `77`. W przeciwnym razie uruchom `<cmd>`.
 3. Uruchomienie docelowego procesu odbywa się w grupie `wg-split` (`sg wg-split` lub odpowiednik zachowujący bezpieczne przekazanie tablicy argumentów `argv` bez interpolacji powłoki).
 
 ### 7.3. Kody wyjścia `bin/wg-split-run`

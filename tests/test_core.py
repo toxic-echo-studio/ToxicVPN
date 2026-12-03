@@ -1,4 +1,4 @@
-"""Testy jednostkowe warstwy core/ oraz spojnosci krzyzowej z wg-gui-helper."""
+"""Testy jednostkowe warstwy core/ oraz spojnosci krzyzowej z toxicvpn-helper."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ class TestCoreValidator(unittest.TestCase):
 
 
 class TestCoreConfParserAndCrossConsistency(unittest.TestCase):
-    """Testy bezstratnego parsera .conf i spojnosci krzyzowej z wg-gui-helper."""
+    """Testy bezstratnego parsera .conf i spojnosci krzyzowej z toxicvpn-helper."""
 
     def test_lossless_quick_settings_and_preview(self) -> None:
         parsed = conf_parser.parse_conf(SAMPLE_PROTON_CONF)
@@ -124,7 +124,7 @@ class TestCoreConfParserAndCrossConsistency(unittest.TestCase):
             ),
             (
                 "unclosed_managed",
-                "[Interface]\nPrivateKey = K=\n# --- BEGIN WG-GUI MANAGED ---\nPostUp = /bin/id\n[Peer]\nPublicKey = P=\n",
+                "[Interface]\nPrivateKey = K=\n# --- BEGIN TOXICVPN MANAGED ---\nPostUp = /bin/id\n[Peer]\nPublicKey = P=\n",
                 False,
                 None,
             ),
@@ -136,7 +136,7 @@ class TestCoreConfParserAndCrossConsistency(unittest.TestCase):
             ),
             (
                 "disabled_dns_postup",
-                "[Interface]\nPrivateKey = K=\n# WG-GUI-DISABLED-DNS: PostUp = touch /tmp/PWNED\n[Peer]\nPublicKey = P=\n",
+                "[Interface]\nPrivateKey = K=\n# TOXICVPN-DISABLED-DNS: PostUp = touch /tmp/PWNED\n[Peer]\nPublicKey = P=\n",
                 False,
                 None,
             ),
@@ -154,7 +154,7 @@ class TestCoreConfParserAndCrossConsistency(unittest.TestCase):
             ),
             (
                 "dual_stack_disabled_dns",
-                "[Interface]\nPrivateKey = K=\nAddress = 10.2.0.2/32\n# WG-GUI-DISABLED-DNS: DNS = 10.2.0.1, 2001:db8::1\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0\n",
+                "[Interface]\nPrivateKey = K=\nAddress = 10.2.0.2/32\n# TOXICVPN-DISABLED-DNS: DNS = 10.2.0.1, 2001:db8::1\n[Peer]\nPublicKey = P=\nAllowedIPs = 0.0.0.0/0\n",
                 True,
                 "full_tunnel",
             ),
@@ -211,10 +211,10 @@ class TestCoreSystemProbe(unittest.TestCase):
                 return system_probe.ProbeCmdResult(0, "", "")
 
             env = system_probe.ProbeEnv(
-                var_lib_dir=root / "var/lib/wg-gui",
+                var_lib_dir=root / "var/lib/toxicvpn",
                 sys_class_net=sys_net,
                 resolv_conf_path=resolv,
-                helper_path="/usr/libexec/wg-gui-helper",
+                helper_path="/usr/libexec/toxicvpn-helper",
                 policy_path=root / "missing.policy",
                 cmd_runner=fake_cmd,
                 which_fn=lambda name: None if name == "nft" else f"/usr/bin/{name}",
@@ -233,7 +233,7 @@ class TestCoreSystemProbe(unittest.TestCase):
             self.assertEqual(ifaces[0]["rx_bytes"], 4096)
             self.assertEqual(ifaces[0]["tx_bytes"], 8192)
 
-            diag = system_probe.run_diagnostics(Path("/opt/wg-gui"), env)
+            diag = system_probe.run_diagnostics(Path("/opt/toxicvpn"), env)
             self.assertEqual(diag["polkit_agents"], ["polkit-mate-authentication-agent-1"])
             self.assertEqual(diag["helper"]["status"], "version_mismatch")
             self.assertTrue(diag["stub_dns_detected"])
@@ -273,10 +273,10 @@ class TestCoreSystemProbe(unittest.TestCase):
                 p.chmod(0o755)
 
             env = system_probe.ProbeEnv(
-                var_lib_dir=root / "var/lib/wg-gui",
+                var_lib_dir=root / "var/lib/toxicvpn",
                 sys_class_net=root / "sys/class/net",
                 resolv_conf_path=root / "resolv.conf",
-                policy_path=root / "org.wggui.helper.policy",
+                policy_path=root / "org.toxicecho.toxicvpn.helper.policy",
                 cmd_runner=lambda _argv: system_probe.ProbeCmdResult(1, "", ""),
                 which_fn=lambda name: system_probe._default_which(
                     name,
@@ -292,7 +292,7 @@ class TestCoreSystemProbe(unittest.TestCase):
                 gtk3_check_fn=lambda: True,
             )
 
-            diag = system_probe.run_diagnostics(Path("/opt/wg-gui"), env)
+            diag = system_probe.run_diagnostics(Path("/opt/toxicvpn"), env)
             by_name = {t["name"]: t["present"] for t in diag["tools"]}
             self.assertTrue(by_name["nft"])
             self.assertTrue(by_name["resolvconf"])
@@ -400,7 +400,7 @@ class TestCoreDesktopGen(unittest.TestCase):
                 "Firefox Private",
                 ["firefox", "https://example.com/a b"],
                 split_mode="only_in_tunnel",
-                split_run_path="/opt/wg-gui/bin/wg-split-run",
+                split_run_path="/opt/toxicvpn/bin/wg-split-run",
                 browser_profile="vpn-only",
                 applications_dir=apps_dir,
             )
@@ -413,7 +413,7 @@ class TestCoreDesktopGen(unittest.TestCase):
                 "Chromium Bypass",
                 ["chromium"],
                 split_mode="exclude",
-                split_run_path="/opt/wg-gui/bin/wg-split-run",
+                split_run_path="/opt/toxicvpn/bin/wg-split-run",
                 browser_profile="local",
                 applications_dir=apps_dir,
             )
@@ -426,7 +426,7 @@ class TestCoreDesktopGen(unittest.TestCase):
                 "App\nExec=evil",
                 ["chromium"],
                 split_mode="exclude",
-                split_run_path="/opt/wg-gui/bin/wg-split-run",
+                split_run_path="/opt/toxicvpn/bin/wg-split-run",
                 icon="icon\nX-Injected=1",
                 comment="line1\r\nline2",
             )
@@ -469,10 +469,10 @@ class TestCoreDesktopGen(unittest.TestCase):
             self.assertEqual(resolved_ud, pulpit)
 
             # 3. build_app_desktop_entry z escapowaniem spacji (fallback SVG i preferencja PNG)
-            app_dir = root / "my apps" / "wg-gui"
+            app_dir = root / "my apps" / "toxicvpn"
             entry_fallback = desktop_gen.build_app_desktop_entry(app_dir)
-            self.assertIn(f'Exec=/usr/bin/python3 "{app_dir / "wg-gui.py"}"', entry_fallback)
-            self.assertIn(f"Icon={app_dir / 'assets' / 'wg-gui.svg'}", entry_fallback)
+            self.assertIn(f'Exec=/usr/bin/python3 "{app_dir / "toxicvpn.py"}"', entry_fallback)
+            self.assertIn(f"Icon={app_dir / 'assets' / 'toxicvpn.svg'}", entry_fallback)
             self.assertIn("Name=ToxicVPN", entry_fallback)
             self.assertIn("GenericName[pl]=Menedżer WireGuard", entry_fallback)
             self.assertIn("Categories=Network;System;Security;", entry_fallback)
@@ -483,7 +483,7 @@ class TestCoreDesktopGen(unittest.TestCase):
             entry_png = desktop_gen.build_app_desktop_entry(app_dir)
             self.assertIn(f"Icon={app_dir / 'assets' / 'toxicvpn-logo.png'}", entry_png)
 
-            # 4. Instalacja, status, czyszczenie legacy wg-gui.desktop i usuwanie Menu XFCE + Pulpit
+            # 4. Instalacja, status i usuwanie Menu XFCE + Pulpit
             calls: list[list[str]] = []
 
             def fake_run(argv: list[str]) -> tuple[int, str, str]:
@@ -494,10 +494,6 @@ class TestCoreDesktopGen(unittest.TestCase):
 
             apps_dir = home / ".local" / "share" / "applications"
             apps_dir.mkdir(parents=True)
-            legacy_menu = apps_dir / "wg-gui.desktop"
-            legacy_menu.write_text("[Desktop Entry]\nName=wg-gui\n", encoding="utf-8")
-            legacy_desk = pulpit / "wg-gui.desktop"
-            legacy_desk.write_text("[Desktop Entry]\nName=wg-gui\n", encoding="utf-8")
 
             st0 = desktop_gen.get_app_shortcut_status(home_dir=home, cmd_runner=fake_run)
             self.assertFalse(st0["menu_installed"])
@@ -508,12 +504,10 @@ class TestCoreDesktopGen(unittest.TestCase):
             menu_path = desktop_gen.install_app_menu_shortcut(app_dir, home_dir=home, cmd_runner=fake_run)
             self.assertEqual(menu_path.name, "toxicvpn.desktop")
             self.assertEqual(menu_path.stat().st_mode & 0o777, 0o644)
-            self.assertFalse(legacy_menu.exists())
 
             desk_path = desktop_gen.install_app_desktop_shortcut(app_dir, home_dir=home, cmd_runner=fake_run)
             self.assertEqual(desk_path.name, "toxicvpn.desktop")
             self.assertEqual(desk_path.stat().st_mode & 0o777, 0o755)
-            self.assertFalse(legacy_desk.exists())
 
             expected_sha = hashlib.sha256(desk_path.read_text(encoding="utf-8").encode("utf-8")).hexdigest()
             self.assertIn(

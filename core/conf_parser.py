@@ -1,4 +1,4 @@
-"""Bezstratny parser plikow WireGuard .conf dla GUI (spojny z wg-gui-helper)."""
+"""Bezstratny parser plikow WireGuard .conf dla GUI (spojny z toxicvpn-helper)."""
 
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ def parse_conf(conf_text: str) -> ConfParseResult:
         stripped = line.strip()
         if stripped == MANAGED_BLOCK_BEGIN:
             if in_managed or managed_blocks_seen > 0:
-                errors.append("FORBIDDEN_DIRECTIVE: Zagniezdzony lub zduplikowany blok WG-GUI MANAGED.")
+                errors.append("FORBIDDEN_DIRECTIVE: Zagniezdzony lub zduplikowany blok TOXICVPN MANAGED.")
                 continue
             in_managed = True
             managed_blocks_seen += 1
@@ -107,7 +107,7 @@ def parse_conf(conf_text: str) -> ConfParseResult:
             continue
         if stripped == MANAGED_BLOCK_END:
             if not in_managed:
-                errors.append("FORBIDDEN_DIRECTIVE: Znacznik END WG-GUI MANAGED bez pasujacego BEGIN.")
+                errors.append("FORBIDDEN_DIRECTIVE: Znacznik END TOXICVPN MANAGED bez pasujacego BEGIN.")
                 continue
             in_managed = False
             managed_lines.append(line)
@@ -118,7 +118,7 @@ def parse_conf(conf_text: str) -> ConfParseResult:
             user_lines.append(line)
 
     if in_managed:
-        errors.append("FORBIDDEN_DIRECTIVE: Niedomkniety blok WG-GUI MANAGED.")
+        errors.append("FORBIDDEN_DIRECTIVE: Niedomkniety blok TOXICVPN MANAGED.")
 
     interface_count = 0
     peer_count = 0
@@ -136,20 +136,20 @@ def parse_conf(conf_text: str) -> ConfParseResult:
             continue
         if stripped.startswith(DISABLED_DNS_PREFIX):
             if current_section != "interface":
-                errors.append("FORBIDDEN_DIRECTIVE: Prefiks WG-GUI-DISABLED-DNS poza sekcja [Interface].")
+                errors.append("FORBIDDEN_DIRECTIVE: Prefiks TOXICVPN-DISABLED-DNS poza sekcja [Interface].")
                 continue
             rest = stripped[len(DISABLED_DNS_PREFIX):].strip()
             if "=" not in rest:
-                errors.append("FORBIDDEN_DIRECTIVE: Niepoprawna linia WG-GUI-DISABLED-DNS.")
+                errors.append("FORBIDDEN_DIRECTIVE: Niepoprawna linia TOXICVPN-DISABLED-DNS.")
                 continue
             k, v = rest.split("=", 1)
             if k.strip().lower() != "dns":
-                errors.append(f"FORBIDDEN_DIRECTIVE: Niedozwolona dyrektywa w WG-GUI-DISABLED-DNS: {k.strip()!r}.")
+                errors.append(f"FORBIDDEN_DIRECTIVE: Niedozwolona dyrektywa w TOXICVPN-DISABLED-DNS: {k.strip()!r}.")
                 continue
             try:
                 _parse_dns_ip_list(v)
             except ValueError:
-                errors.append("FORBIDDEN_DIRECTIVE: Niepoprawna lista adresow IP w WG-GUI-DISABLED-DNS.")
+                errors.append("FORBIDDEN_DIRECTIVE: Niepoprawna lista adresow IP w TOXICVPN-DISABLED-DNS.")
                 continue
             if tunnel_dns is None:
                 tunnel_dns = _extract_first_ipv4(v)
@@ -330,7 +330,7 @@ def preview_managed_block(
 ) -> str:
     """Generuje podglad bloku zarzadzanego tylko do odczytu w UI."""
     lines = [
-        "# Podglad tylko do odczytu (faktyczny blok zawsze deterministycznie regeneruje wg-gui-helper)",
+        "# Podglad tylko do odczytu (faktyczny blok zawsze deterministycznie regeneruje toxicvpn-helper)",
         MANAGED_BLOCK_BEGIN,
     ]
     if split_mode == "only_in_tunnel":
