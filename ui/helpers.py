@@ -120,3 +120,18 @@ def format_nft_flags(nft_meta: Optional[dict[str, Any]]) -> list[tuple[str, bool
         (t("helpers.flags_lan", state=t("helpers.state_block" if lan_on else "helpers.state_allow")), lan_on),
         (t("helpers.flags_split", mode=mode), split_on),
     ]
+
+
+def tunnel_kind_badge(meta: Optional[dict[str, Any]]) -> tuple[str, bool]:
+    """Zwraca etykiete i flage wyroznienia dla plakietki trybu tunelu w naglowku."""
+    if not meta:
+        return ("", False)
+    kind = str(meta.get("profile_kind", "custom"))
+    if kind != "full_tunnel":
+        return (t("main.kind_custom"), False)
+    split_mode = str(meta.get("split_mode", "off"))
+    if split_mode == "exclude":
+        return (t("main.kind_split_exclude"), True)
+    if split_mode == "only_in_tunnel":
+        return (t("main.kind_split_only"), True)
+    return (t("main.kind_full_tunnel"), False)

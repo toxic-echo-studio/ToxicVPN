@@ -87,6 +87,25 @@ class TestUiHelpers(unittest.TestCase):
         self.assertEqual(flags[2], ("LAN: ALLOW", False))
         self.assertEqual(flags[3], ("Split: exclude", True))
 
+    def test_tunnel_kind_badge(self) -> None:
+        self.assertEqual(helpers.tunnel_kind_badge(None), ("", False))
+        self.assertEqual(
+            helpers.tunnel_kind_badge({"profile_kind": "full_tunnel", "split_mode": "off"}),
+            ("full-tunnel", False),
+        )
+        self.assertEqual(
+            helpers.tunnel_kind_badge({"profile_kind": "full_tunnel", "split_mode": "exclude"}),
+            ("split: wyklucz", True),
+        )
+        self.assertEqual(
+            helpers.tunnel_kind_badge({"profile_kind": "full_tunnel", "split_mode": "only_in_tunnel"}),
+            ("split: tylko tunel", True),
+        )
+        self.assertEqual(
+            helpers.tunnel_kind_badge({"profile_kind": "custom", "split_mode": "off"}),
+            ("niestandardowy", False),
+        )
+
 
 class TestAssetsAndUiCompilation(unittest.TestCase):
     """Weryfikuje zasoby wizualne, kompilacje UI oraz opcjonalny import GTK3."""

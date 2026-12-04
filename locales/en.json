@@ -79,6 +79,8 @@
   "main.shortcut_desktop_error": "Desktop icon error: {error}",
   "main.helper_banner_warn": "Warning: {message} Go to Diagnostics to run Bootstrap.",
   "main.kind_full_tunnel": "full-tunnel",
+  "main.kind_split_exclude": "split: exclude",
+  "main.kind_split_only": "split: only tunnel",
   "main.kind_custom": "custom",
   "main.status_refreshed": "Status refreshed.",
   "main.status_error": "Status error: {message}",

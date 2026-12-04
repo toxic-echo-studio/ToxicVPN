@@ -26,6 +26,7 @@ from ui.helpers import (
     format_handshake_age,
     format_nft_flags,
     format_rate,
+    tunnel_kind_badge,
 )
 from ui.profile_editor import ProfileSettingsView, RawConfEditorView
 from ui.split_tunnel_view import SplitTunnelView
@@ -409,13 +410,13 @@ class MainWindow(Gtk.ApplicationWindow):
         meta = self._profiles_by_name.get(prof) if prof else None
         can_mod = self._helper_status == "ok" and not self._busy
 
-        if meta:
-            kind = str(meta.get("profile_kind", "custom"))
-            self.kind_badge.set_text(t("main.kind_full_tunnel") if kind == "full_tunnel" else t("main.kind_custom"))
-            self.kind_badge.set_visible(True)
-        else:
-            self.kind_badge.set_text("")
-            self.kind_badge.set_visible(False)
+        label, split_active = tunnel_kind_badge(meta)
+        self.kind_badge.set_text(label)
+        ctx = self.kind_badge.get_style_context()
+        ctx.remove_class("flag-badge-on")
+        ctx.remove_class("flag-badge-off")
+        ctx.add_class("flag-badge-on" if split_active else "flag-badge-off")
+        self.kind_badge.set_visible(bool(label))
 
         self.settings_view.set_profile(
             prof,

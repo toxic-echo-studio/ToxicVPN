@@ -79,6 +79,8 @@
   "main.shortcut_desktop_error": "Błąd obsługi ikony pulpitu: {error}",
   "main.helper_banner_warn": "Uwaga: {message} Przejdź do Diagnostyki, aby wykonać Bootstrap.",
   "main.kind_full_tunnel": "full-tunnel",
+  "main.kind_split_exclude": "split: wyklucz",
+  "main.kind_split_only": "split: tylko tunel",
   "main.kind_custom": "niestandardowy",
   "main.status_refreshed": "Status został odświeżony.",
   "main.status_error": "Błąd statusu: {message}",
