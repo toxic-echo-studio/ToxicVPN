@@ -4,6 +4,14 @@
 
 [README_PL.txt](README_PL.txt) | [README_EN.txt](README_EN.txt)
 
+## Screenshots / Zrzuty ekranu
+
+| Profile Settings / Ustawienia profilu | Split Tunneling | Diagnostics & Install / Diagnostyka i instalacja |
+| :---: | :---: | :---: |
+| ![Profile Settings](docs/screenshots/profile-settings.png) | ![Split Tunneling](docs/screenshots/split-tunneling.png) | ![Diagnostics & Install](docs/screenshots/diagnostics.png) |
+
+---
+
 ## Polski
 
 **ToxicVPN - Dokumentacja techniczna (PL)**
@@ -83,6 +91,15 @@ ToxicVPN to bezstanowa aplikacja desktopowa do zarządzania tunelami WireGuard n
 **Instalacja z gotowej paczki .deb z Releases (Debian 13):**
 ```bash
 sudo apt install ./toxicvpn_0.3.0_all.deb
+```
+
+**Weryfikacja podpisu GPG paczki `.deb` (opcjonalnie, zalecane):**
+- Klucz publiczny: [KEYS.asc](KEYS.asc) (dostępny także jako załącznik w Releases)
+- Fingerprint: `55B1 F5E9 342F 388E 6F06 483C 34A8 5D45 4D1F D3BC`
+```bash
+curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.0/KEYS.asc
+gpg --import KEYS.asc
+gpg --verify toxicvpn_0.3.0_all.deb.asc toxicvpn_0.3.0_all.deb
 ```
 
 **Wymagane pakiety na Debian 13 (trixie) / XFCE (ręczna instalacja ze źródeł):**
@@ -291,6 +308,15 @@ Live kernel reads (`wg`, `nft -j`, `/sys/class/net/`, `systemctl`, `ip rule`) an
 **Installing from a release .deb package (Debian 13):**
 ```bash
 sudo apt install ./toxicvpn_0.3.0_all.deb
+```
+
+**Verifying the `.deb` GPG signature (optional, recommended):**
+- Public key: [KEYS.asc](KEYS.asc) (also attached in GitHub Releases)
+- Fingerprint: `55B1 F5E9 342F 388E 6F06 483C 34A8 5D45 4D1F D3BC`
+```bash
+curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.0/KEYS.asc
+gpg --import KEYS.asc
+gpg --verify toxicvpn_0.3.0_all.deb.asc toxicvpn_0.3.0_all.deb
 ```
 
 **Required packages on Debian 13 (trixie) / XFCE (manual source setup):**
