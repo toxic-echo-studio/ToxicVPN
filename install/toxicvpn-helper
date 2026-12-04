@@ -39,7 +39,7 @@ MAX_STEP_BACKUPS = 10
 
 PROFILE_NAME_REGEX = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}$"
 IFACE_NAME_REGEX = r"^[a-zA-Z0-9_.-]{1,15}$"
-SOURCE_FILENAME_REGEX = r"^[a-zA-Z0-9_.-]+\.conf$"
+SOURCE_FILENAME_REGEX = r"^[a-zA-Z0-9][a-zA-Z0-9 _.()+#-]*\.conf$"
 USERNAME_REGEX = r"^[a-z_][a-z0-9_-]{0,31}$"
 
 _PROFILE_RE = re.compile(PROFILE_NAME_REGEX)

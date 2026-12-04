@@ -176,6 +176,9 @@ class TestDocsAndContractsConsistency(unittest.TestCase):
         self.assertIsNone(iface_re.match("a" * 16))
 
         self.assertIsNotNone(source_re.match("pl-free-01.protonvpn.udp.conf"))
+        self.assertIsNotNone(source_re.match("ProtonV1-US-NY-801 (test).conf"))
+        self.assertIsNone(source_re.match(".hidden.conf"))
+        self.assertIsNone(source_re.match(" leading-space.conf"))
         self.assertIsNone(source_re.match("../secret.conf"))
         self.assertIsNone(source_re.match("/etc/wireguard/wg0.conf"))
         self.assertIsNone(source_re.match("wg0.txt"))

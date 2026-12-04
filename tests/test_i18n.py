@@ -110,6 +110,10 @@ class TestI18nRuntime(unittest.TestCase):
         self.assertEqual(helpers.compute_action_state("ok", "p1", None, False)["button_label"], "Włącz VPN")
         self.assertEqual(helpers.format_handshake_age(0), "Brak handshake")
         self.assertIn("Anulowano", i18n.translate_error("AUTH_CANCELLED", "raw"))
+        invalid_with_detail = i18n.translate_error("INVALID_ARGS", "Profil 'p1' juz istnieje.")
+        self.assertIn("Nieprawidłowe argumenty polecenia.", invalid_with_detail)
+        self.assertIn("Profil 'p1' juz istnieje.", invalid_with_detail)
+        self.assertEqual(i18n.translate_error("INVALID_ARGS", ""), "Nieprawidłowe argumenty polecenia.")
 
         i18n.set_language("en")
         self.assertEqual(helpers.compute_action_state("ok", "p1", None, False)["button_label"], "Connect VPN")

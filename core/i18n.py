@@ -145,16 +145,19 @@ def t(key: str, **kwargs: Any) -> str:
 def translate_error(error_code: Optional[str], fallback_message: str = "") -> str:
     """Translate a helper error code ('error.<CODE>') with safe fallback."""
     code = str(error_code or "").strip()
+    detail = str(fallback_message or "").strip()
     if code:
         key = f"error.{code}"
         catalog = _load_catalog(_current_lang)
-        if key in catalog:
-            return catalog[key]
-        en_catalog = _load_catalog("en")
-        if key in en_catalog:
-            return en_catalog[key]
-    if fallback_message:
-        return fallback_message
+        translated = catalog.get(key)
+        if translated is None:
+            translated = _load_catalog("en").get(key)
+        if translated is not None:
+            if code == "INVALID_ARGS" and detail and detail != translated:
+                return f"{translated} ({detail})"
+            return translated
+    if detail:
+        return detail
     if code:
         return code
     return t("error.UNKNOWN")

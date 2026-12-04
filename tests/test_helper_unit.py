@@ -350,6 +350,17 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(rc_c_ok, 0)
         self.assertEqual(resp_c_ok["data"]["profile_json"]["profile_kind"], "custom")
 
+    def test_save_import_accepts_spaces_and_parens_in_original_filename(self) -> None:
+        rc, resp = self._import_proton(
+            "proton-ny",
+            {"original_filename": "ProtonV1-US-NY-801 (test).conf"},
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            resp["data"]["profile_json"]["original_filename"],
+            "ProtonV1-US-NY-801 (test).conf",
+        )
+
     def test_save_with_conf_text_null_preserves_keys_and_reapplies_active(self) -> None:
         self._import_proton("proton-pl")
         self._add_sys_iface("proton-pl", is_wg=True)

@@ -22,7 +22,7 @@ SPLIT_ROUTE_TABLE = 51825
 
 PROFILE_NAME_REGEX = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}$"
 IFACE_NAME_REGEX = r"^[a-zA-Z0-9_.-]{1,15}$"
-SOURCE_FILENAME_REGEX = r"^[a-zA-Z0-9_.-]+\.conf$"
+SOURCE_FILENAME_REGEX = r"^[a-zA-Z0-9][a-zA-Z0-9 _.()+#-]*\.conf$"
 
 FORBIDDEN_PROFILE_NAMES = (
     "all",
