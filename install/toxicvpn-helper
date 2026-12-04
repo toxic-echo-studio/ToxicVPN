@@ -3,6 +3,10 @@
 
 Korzysta wylacznie z biblioteki standardowej Pythona 3.
 Zgodny ze Specyfikacja v5.1 oraz zamrozonymi kontraktami (HELPER_API_VERSION = 1).
+EN: toxicvpn-helper - single-file privileged backend for toxicvpn.
+
+Uses only the Python 3 standard library.
+Compliant with Specification v5.1 and frozen contracts (HELPER_API_VERSION = 1).
 """
 
 from __future__ import annotations
@@ -113,7 +117,8 @@ _NFT_COMMENT_RE = re.compile(
 # Wyjatki i struktury srodowiska
 # ==============================================================================
 class HelperError(Exception):
-    """Kontrolowany blad biznesowy lub bezpieczenstwa helpera."""
+    """Kontrolowany blad biznesowy lub bezpieczenstwa helpera.
+    EN: Controlled business or security error of the helper."""
 
     def __init__(self, error_code: str, message: str, exit_code: int = 1) -> None:
         super().__init__(message)
@@ -124,7 +129,8 @@ class HelperError(Exception):
 
 @dataclasses.dataclass
 class CmdResult:
-    """Wynik wywolania zewnetrznej komendy."""
+    """Wynik wywolania zewnetrznej komendy.
+    EN: Result of an external command invocation."""
 
     returncode: int
     stdout: str = ""
@@ -132,7 +138,8 @@ class CmdResult:
 
 
 def _build_subproc_env() -> dict[str, str]:
-    """Gwarantuje minimalne, bezpieczne srodowisko dla podprocesow root."""
+    """Gwarantuje minimalne, bezpieczne srodowisko dla podprocesow root.
+    EN: Guarantees a minimal, secure environment for root subprocesses."""
     return {
         "PATH": "/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin",
         "LANG": "C",
@@ -165,6 +172,9 @@ class HelperEnv:
     """Twarde sciezki produkcyjne i punkty wstrzykiwania dla testow.
 
     Sciezki NIGDY nie sa odczytywane ze zmiennych srodowiskowych procesu.
+    EN: Hardcoded production paths and injection points for tests.
+
+    Paths are NEVER read from process environment variables.
     """
 
     wg_dir: Path = Path("/etc/wireguard")
@@ -214,7 +224,8 @@ class HelperEnv:
 # Funkcje walidacji i bezpiecznego I/O
 # ==============================================================================
 def validate_ipv4(value: str, field_name: str = "ip") -> str:
-    """Waliduje adres IPv4 przez ipaddress.IPv4Address."""
+    """Waliduje adres IPv4 przez ipaddress.IPv4Address.
+    EN: Validates an IPv4 address using ipaddress.IPv4Address."""
     if not isinstance(value, str) or not value.strip():
         raise HelperError("INVALID_ARGS", f"Niepoprawny adres IPv4 w polu {field_name}.")
     try:
@@ -224,14 +235,16 @@ def validate_ipv4(value: str, field_name: str = "ip") -> str:
 
 
 def validate_iface_name(name: str) -> str:
-    """Waliduje nazwe interfejsu sieciowego."""
+    """Waliduje nazwe interfejsu sieciowego.
+    EN: Validates a network interface name."""
     if not isinstance(name, str) or not _IFACE_RE.match(name):
         raise HelperError("INVALID_ARGS", f"Niepoprawna nazwa interfejsu: {name!r}")
     return name
 
 
 def validate_source_filename(name: str) -> str:
-    """Waliduje nazwe pliku zrodlowego w /etc/wireguard/ (bez sciezki)."""
+    """Waliduje nazwe pliku zrodlowego w /etc/wireguard/ (bez sciezki).
+    EN: Validates a source filename in /etc/wireguard/ (without path)."""
     if (
         not isinstance(name, str)
         or "/" in name
@@ -244,7 +257,8 @@ def validate_source_filename(name: str) -> str:
 
 
 def is_wireguard_iface(sys_class_net: Path, iface: str) -> bool:
-    """Sprawdza po /sys/class/net/<iface>/uevent, czy interfejs to WireGuard."""
+    """Sprawdza po /sys/class/net/<iface>/uevent, czy interfejs to WireGuard.
+    EN: Checks via /sys/class/net/<iface>/uevent whether the interface is WireGuard."""
     uevent_path = sys_class_net / iface / "uevent"
     try:
         content = uevent_path.read_text(encoding="utf-8", errors="replace")
@@ -257,7 +271,8 @@ def is_wireguard_iface(sys_class_net: Path, iface: str) -> bool:
 
 
 def validate_profile_name(name: str, sys_class_net: Path, check_iface_conflict: bool = True) -> str:
-    """Waliduje nazwe profilu: regex, czarna lista oraz kolizja z nie-WG interfejsem."""
+    """Waliduje nazwe profilu: regex, czarna lista oraz kolizja z nie-WG interfejsem.
+    EN: Validates a profile name: regex, blacklist, and collision with a non-WG interface."""
     if not isinstance(name, str) or not _PROFILE_RE.match(name):
         raise HelperError("INVALID_PROFILE_NAME", f"Niepoprawna nazwa profilu: {name!r}")
     if name.lower() in FORBIDDEN_PROFILE_NAMES:
@@ -273,7 +288,8 @@ def validate_profile_name(name: str, sys_class_net: Path, check_iface_conflict: 
 
 
 def ensure_dir(path: Path, mode: int, gid: Optional[int] = None, do_chown: bool = False) -> None:
-    """Tworzy katalog z wymaganymi uprawnieniami."""
+    """Tworzy katalog z wymaganymi uprawnieniami.
+    EN: Creates a directory with the required permissions."""
     path.mkdir(parents=True, exist_ok=True)
     os.chmod(path, mode)
     if do_chown and gid is not None:
@@ -281,7 +297,8 @@ def ensure_dir(path: Path, mode: int, gid: Optional[int] = None, do_chown: bool 
 
 
 def safe_read_root_file(path: Path, env: HelperEnv, require_strict_mode: bool = True) -> str:
-    """Bezpiecznie odczytuje plik przez O_RDONLY | O_NOFOLLOW oraz fstat (bez TOCTOU)."""
+    """Bezpiecznie odczytuje plik przez O_RDONLY | O_NOFOLLOW oraz fstat (bez TOCTOU).
+    EN: Safely reads a file using O_RDONLY | O_NOFOLLOW and fstat (no TOCTOU)."""
     try:
         fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError as exc:
@@ -320,7 +337,8 @@ def atomic_write_file(
     gid: Optional[int] = None,
     do_chown: bool = False,
 ) -> None:
-    """Atomowo zapisuje plik (O_CREAT | O_EXCL, fsync pliku i katalogu, os.replace)."""
+    """Atomowo zapisuje plik (O_CREAT | O_EXCL, fsync pliku i katalogu, os.replace).
+    EN: Atomically writes a file (O_CREAT | O_EXCL, file and directory fsync, os.replace)."""
     parent = path.parent
     tmp_name = f".{path.name}.tmp.{os.getpid()}.{secrets.token_hex(6)}"
     tmp_path = parent / tmp_name
@@ -358,7 +376,8 @@ def atomic_write_file(
 
 
 def resolve_pkexec_user(env: HelperEnv) -> tuple[str, int]:
-    """Zwraca (username, primary_gid) wylacznie na podstawie PKEXEC_UID."""
+    """Zwraca (username, primary_gid) wylacznie na podstawie PKEXEC_UID.
+    EN: Returns (username, primary_gid) strictly based on PKEXEC_UID."""
     raw_uid = env.pkexec_uid_provider()
     if raw_uid is None or not str(raw_uid).strip():
         raise HelperError("PERMISSION_ERROR", "Brak zmiennej PKEXEC_UID.")
@@ -383,7 +402,8 @@ def resolve_pkexec_user(env: HelperEnv) -> tuple[str, int]:
 # ==============================================================================
 @dataclasses.dataclass
 class ParsedConf:
-    """Wynik bezstratnego parsowania pliku WireGuard .conf."""
+    """Wynik bezstratnego parsowania pliku WireGuard .conf.
+    EN: Result of lossless parsing of a WireGuard .conf file."""
 
     lines: list[str]
     profile_kind: str
@@ -422,7 +442,8 @@ def _extract_first_ipv4(value: str) -> Optional[str]:
 
 
 def parse_and_validate_conf(raw_text: str, *, allow_disabled_dns: bool = True) -> ParsedConf:
-    """Bezstratnie parsuje .conf, wycina blok zarzadzany i wykrywa zakazane dyrektywy."""
+    """Bezstratnie parsuje .conf, wycina blok zarzadzany i wykrywa zakazane dyrektywy.
+    EN: Losslessly parses .conf, strips the managed block, and detects forbidden directives."""
     if _has_disallowed_control_chars(raw_text):
         raise HelperError(
             "FORBIDDEN_DIRECTIVE",
@@ -587,7 +608,8 @@ def render_managed_conf(
     settings: dict[str, Any],
     helper_path: str,
 ) -> str:
-    """Renderuje bezstratny plik .conf z deterministycznym blokiem zarzadzanym."""
+    """Renderuje bezstratny plik .conf z deterministycznym blokiem zarzadzanym.
+    EN: Renders a lossless .conf file with a deterministic managed block."""
     split_mode = settings["split_mode"]
     dns_mode = settings["dns_mode"]
     custom_dns = settings.get("custom_dns")
@@ -687,7 +709,8 @@ def render_managed_conf(
 
 
 def suggest_profile_name(filename: str, existing: set[str]) -> str:
-    """Generuje deterministyczna, bezpieczna nazwe profilu <= 15 znakow."""
+    """Generuje deterministyczna, bezpieczna nazwe profilu <= 15 znakow.
+    EN: Generates a deterministic, safe profile name <= 15 characters."""
     stem = filename[:-5] if filename.lower().endswith(".conf") else filename
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", stem).strip("-_").lower()
     cleaned = re.sub(r"-{2,}", "-", cleaned)
@@ -716,7 +739,8 @@ def build_nft_comment(
     block_lan: bool,
     block_ipv6: bool,
 ) -> str:
-    """Buduje komentarz metadanych toxicvpn:v1:... dla table inet toxicvpn."""
+    """Buduje komentarz metadanych toxicvpn:v1:... dla table inet toxicvpn.
+    EN: Builds the toxicvpn:v1:... metadata comment for table inet toxicvpn."""
     return (
         f"toxicvpn:v1:profile={profile}:mode={mode}"
         f":ks={1 if kill_switch else 0}"
@@ -726,7 +750,8 @@ def build_nft_comment(
 
 
 def parse_nft_comment(comment: str) -> Optional[dict[str, Any]]:
-    """Parsuje komentarz toxicvpn:v1:... z table.comment."""
+    """Parsuje komentarz toxicvpn:v1:... z table.comment.
+    EN: Parses the toxicvpn:v1:... comment from table.comment."""
     match = _NFT_COMMENT_RE.match(comment.strip())
     if not match:
         return None
@@ -740,7 +765,8 @@ def parse_nft_comment(comment: str) -> Optional[dict[str, Any]]:
 
 
 def build_switching_nft_script(target_profile: str, block_forward: bool = False) -> str:
-    """Generuje przejsciowa tabele inet toxicvpn (mode=switching) z Kill Switchem."""
+    """Generuje przejsciowa tabele inet toxicvpn (mode=switching) z Kill Switchem.
+    EN: Generates a transitional inet toxicvpn table (mode=switching) with Kill Switch."""
     comment = build_nft_comment(target_profile, "switching", True, False, True)
     lines = [
         "destroy table inet toxicvpn",
@@ -781,7 +807,8 @@ def build_nft_script(
     tunnel_dns: Optional[str],
     wg_endpoints: Optional[list[tuple[str, int]]] = None,
 ) -> str:
-    """Generuje kompletny atomowy skrypt nft -f - dla Wariantu A i Wariantu B."""
+    """Generuje kompletny atomowy skrypt nft -f - dla Wariantu A i Wariantu B.
+    EN: Generates a complete atomic nft -f - script for Variant A and Variant B."""
     iface = validate_iface_name(profile)
     split_mode = settings["split_mode"]
     kill_switch = bool(settings["kill_switch"])
@@ -953,7 +980,8 @@ def build_nft_script(
 # Glowna klasa backendu ToxicVpnHelper
 # ==============================================================================
 class ToxicVpnHelper:
-    """Implementacja wszystkich 15 podkomend toxicvpn-helper."""
+    """Implementacja wszystkich 15 podkomend toxicvpn-helper.
+    EN: Implementation of all 15 toxicvpn-helper subcommands."""
 
     def __init__(self, env: Optional[HelperEnv] = None) -> None:
         self.env = env or HelperEnv()
@@ -1369,7 +1397,8 @@ class ToxicVpnHelper:
         return None
 
     def _get_wg_endpoints(self, profile: str) -> list[tuple[str, int]]:
-        """Zwraca liste par (ip, port) endpointow WG z runtime lub pliku .conf."""
+        """Zwraca liste par (ip, port) endpointow WG z runtime lub pliku .conf.
+        EN: Returns a list of (ip, port) WG endpoint pairs from runtime or .conf file."""
         endpoints: list[tuple[str, int]] = []
         seen: set[tuple[str, int]] = set()
 

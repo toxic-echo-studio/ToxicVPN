@@ -1,4 +1,5 @@
-"""Testy jednostkowe funkcjonalnosci wszystkich 15 podkomend toxicvpn-helper."""
+"""Testy jednostkowe funkcjonalnosci wszystkich 15 podkomend toxicvpn-helper.
+EN: Unit tests for the functionality of all 15 toxicvpn-helper subcommands."""
 
 from __future__ import annotations
 
@@ -48,7 +49,8 @@ Endpoint = 198.51.100.21:51820
 
 
 def load_helper_module() -> types.ModuleType:
-    """Importuje jednoplikowy skrypt install/toxicvpn-helper przez SourceFileLoader."""
+    """Importuje jednoplikowy skrypt install/toxicvpn-helper przez SourceFileLoader.
+    EN: Imports the single-file script install/toxicvpn-helper via SourceFileLoader."""
     mod_name = "toxicvpn_self.mod"
     if mod_name in sys.modules:
         return sys.modules[mod_name]
@@ -62,7 +64,8 @@ def load_helper_module() -> types.ModuleType:
 
 
 class FakeRunner:
-    """Deterministyczny mock wywolan systemowych (nft, ip, systemctl, sysctl, wg, visudo)."""
+    """Deterministyczny mock wywolan systemowych (nft, ip, systemctl, sysctl, wg, visudo).
+    EN: Deterministic mock of system calls (nft, ip, systemctl, sysctl, wg, visudo)."""
 
     def __init__(self, mod: types.ModuleType) -> None:
         self.mod = mod
@@ -201,7 +204,8 @@ class FakeRunner:
 
 
 class HelperTestBase(unittest.TestCase):
-    """Wspolna baza z izolowanym katalogiem tymczasowym i HelperEnv."""
+    """Wspolna baza z izolowanym katalogiem tymczasowym i HelperEnv.
+    EN: Common base with an isolated temporary directory and HelperEnv."""
 
     def setUp(self) -> None:
         self.mod = load_helper_module()
@@ -264,7 +268,8 @@ class HelperTestBase(unittest.TestCase):
 
 
 class TestHelperUnit(HelperTestBase):
-    """Testy funkcjonalne wszystkich 15 podkomend i logiki sieciowej."""
+    """Testy funkcjonalne wszystkich 15 podkomend i logiki sieciowej.
+    EN: Functional tests for all 15 subcommands and networking logic."""
 
     def test_version_works_without_root_and_rejects_extra_args(self) -> None:
         self.euid = 1000

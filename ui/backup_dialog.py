@@ -1,4 +1,5 @@
-"""Okno dialogowe historii kopii zapasowych i przywracania (manifest.json)."""
+"""Okno dialogowe historii kopii zapasowych i przywracania (manifest.json).
+EN: Dialog window for backup history and restore (manifest.json)."""
 
 from __future__ import annotations
 
@@ -16,7 +17,8 @@ from core.runner import HelperRunner, RunnerResult
 
 
 class BackupDialog(Gtk.Dialog):
-    """Wyswietla os czasu manifest.json dla profilu i pozwala przywrocic stan."""
+    """Wyswietla os czasu manifest.json dla profilu i pozwala przywrocic stan.
+    EN: Displays the manifest.json timeline for a profile and allows restoring a state."""
 
     def __init__(
         self,

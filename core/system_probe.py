@@ -1,4 +1,5 @@
-"""Bezstanowy odczyt stanu systemu i diagnostyka bez uprawnien roota."""
+"""Bezstanowy odczyt stanu systemu i diagnostyka bez uprawnien roota.
+EN: Stateless system state reading and diagnostics without root privileges."""
 
 from __future__ import annotations
 
@@ -45,7 +46,8 @@ TOOL_SPECS = (
 
 @dataclasses.dataclass
 class ProbeCmdResult:
-    """Wynik komendy pomocniczej w system_probe."""
+    """Wynik komendy pomocniczej w system_probe.
+    EN: Result of an auxiliary command in system_probe."""
 
     returncode: int
     stdout: str = ""
@@ -67,7 +69,8 @@ def build_extended_path(
     base_path: Optional[str] = None,
     extra_dirs: Sequence[str] = SBIN_FALLBACK_DIRS,
 ) -> str:
-    """Rozszerza PATH o katalogi sbin bez duplikatow i pustych wpisow."""
+    """Rozszerza PATH o katalogi sbin bez duplikatow i pustych wpisow.
+    EN: Extends PATH with sbin directories without duplicates or empty entries."""
     raw = os.environ.get("PATH", "") if base_path is None else base_path
     seen: list[str] = []
     for entry in [*raw.split(os.pathsep), *extra_dirs]:
@@ -107,7 +110,8 @@ def _default_proc_names() -> set[str]:
 
 @dataclasses.dataclass
 class ProbeEnv:
-    """Wstrzykiwalne sciezki i funkcje systemowe dla testow jednostkowych."""
+    """Wstrzykiwalne sciezki i funkcje systemowe dla testow jednostkowych.
+    EN: Injectable paths and system functions for unit tests."""
 
     var_lib_dir: Path = VAR_LIB_DIR
     sys_class_net: Path = SYS_CLASS_NET
@@ -134,7 +138,8 @@ class ProbeEnv:
 
 
 def load_managed_profiles(env: Optional[ProbeEnv] = None) -> list[dict[str, Any]]:
-    """Odczytuje nietajne pliki /var/lib/toxicvpn/profiles/*.json bez roota."""
+    """Odczytuje nietajne pliki /var/lib/toxicvpn/profiles/*.json bez roota.
+    EN: Reads non-secret /var/lib/toxicvpn/profiles/*.json files without root."""
     e = env or ProbeEnv()
     profiles: list[dict[str, Any]] = []
     try:
@@ -153,7 +158,8 @@ def load_managed_profiles(env: Optional[ProbeEnv] = None) -> list[dict[str, Any]
 
 
 def load_manifest(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
-    """Odczytuje /var/lib/toxicvpn/manifest.json (lub zwraca pusty schemat)."""
+    """Odczytuje /var/lib/toxicvpn/manifest.json (lub zwraca pusty schemat).
+    EN: Reads /var/lib/toxicvpn/manifest.json (or returns an empty schema)."""
     e = env or ProbeEnv()
     try:
         if not e.manifest_path.is_file():
@@ -174,7 +180,8 @@ def _read_int_file(path: Path) -> int:
 
 
 def scan_wireguard_interfaces(env: Optional[ProbeEnv] = None) -> list[dict[str, Any]]:
-    """Skanuje /sys/class/net/*/uevent (DEVTYPE=wireguard) i statystyki rx/tx."""
+    """Skanuje /sys/class/net/*/uevent (DEVTYPE=wireguard) i statystyki rx/tx.
+    EN: Scans /sys/class/net/*/uevent (DEVTYPE=wireguard) and rx/tx statistics."""
     e = env or ProbeEnv()
     if not e.sys_class_net.is_dir():
         return []
@@ -202,7 +209,8 @@ def get_autostart_states(
     profile_names: Iterable[str],
     env: Optional[ProbeEnv] = None,
 ) -> dict[str, bool]:
-    """Sprawdza systemctl is-enabled wg-quick@<profil>.service bez roota."""
+    """Sprawdza systemctl is-enabled wg-quick@<profil>.service bez roota.
+    EN: Checks systemctl is-enabled wg-quick@<profile>.service without root."""
     e = env or ProbeEnv()
     states: dict[str, bool] = {}
     for prof in profile_names:
@@ -226,7 +234,8 @@ def check_helper_version(
     env: Optional[ProbeEnv] = None,
     app_dir: Optional[Path] = None,
 ) -> dict[str, Any]:
-    """Wywoluje bez roota toxicvpn-helper version i porownuje z HELPER_API_VERSION oraz SHA-256."""
+    """Wywoluje bez roota toxicvpn-helper version i porownuje z HELPER_API_VERSION oraz SHA-256.
+    EN: Calls toxicvpn-helper version without root and compares against HELPER_API_VERSION and SHA-256."""
     e = env or ProbeEnv()
     if not Path(e.helper_path).exists() and e.cmd_runner is _default_cmd_runner:
         return {
@@ -294,7 +303,8 @@ def check_helper_version(
 
 
 def probe_convenient_mode(env: Optional[ProbeEnv] = None) -> dict[str, Any]:
-    """Sprawdza tryb wygodny wylacznie przez sudo -n <helper> status (bez stat na /etc/sudoers.d/)."""
+    """Sprawdza tryb wygodny wylacznie przez sudo -n <helper> status (bez stat na /etc/sudoers.d/).
+    EN: Checks convenient mode exclusively via sudo -n <helper> status (without stat on /etc/sudoers.d/)."""
     e = env or ProbeEnv()
     res = e.cmd_runner(["sudo", "-n", e.helper_path, "status"])
     if res.returncode != 0:
@@ -340,7 +350,8 @@ def run_diagnostics(
     app_dir: Path,
     env: Optional[ProbeEnv] = None,
 ) -> dict[str, Any]:
-    """Generuje kompletny raport diagnostyczny i gotowe polecenia (bez wywolywania apt)."""
+    """Generuje kompletny raport diagnostyczny i gotowe polecenia (bez wywolywania apt).
+    EN: Generates a complete diagnostic report and ready-to-run commands (without invoking apt)."""
     e = env or ProbeEnv()
     tools: list[dict[str, Any]] = []
     missing_packages: list[str] = []

@@ -1,4 +1,5 @@
-"""Zakladka Split Tunneling (tryby, fallback DNS, launcher, .desktop, ostrzezenia UX)."""
+"""Zakladka Split Tunneling (tryby, fallback DNS, launcher, .desktop, ostrzezenia UX).
+EN: Split Tunneling tab (modes, fallback DNS, launcher, .desktop, UX warnings)."""
 
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ from core.runner import HelperRunner, RunnerResult
 
 
 class SplitTunnelView(Gtk.ScrolledWindow):
-    """Widok konfiguracji Split Tunnelingu i skrotow .desktop."""
+    """Widok konfiguracji Split Tunnelingu i skrotow .desktop.
+    EN: Split Tunneling configuration and .desktop shortcuts view."""
 
     def __init__(
         self,

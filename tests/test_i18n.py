@@ -1,4 +1,5 @@
-"""Testy systemu tlumaczen i18n (locales/*.json, core/i18n.py, spojnosc kluczy AST)."""
+"""Testy systemu tlumaczen i18n (locales/*.json, core/i18n.py, spojnosc kluczy AST).
+EN: Tests for the i18n translation system (locales/*.json, core/i18n.py, AST key consistency)."""
 
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z0-9_]+)\}")
 
 
 class TestI18nCatalogsAndAst(unittest.TestCase):
-    """Weryfikuje spojnosc pl.json / en.json oraz wszystkich wywolan t(...) w kodzie."""
+    """Weryfikuje spojnosc pl.json / en.json oraz wszystkich wywolan t(...) w kodzie.
+    EN: Verifies consistency of pl.json / en.json and all t(...) calls in the code."""
 
     def test_locales_parity_placeholders_and_no_dashes(self) -> None:
         pl_path = LOCALES_DIR / "pl.json"
@@ -72,7 +74,8 @@ class TestI18nCatalogsAndAst(unittest.TestCase):
 
 
 class TestI18nRuntime(unittest.TestCase):
-    """Weryfikuje detekcje jezyka, ui.json, przelaczanie PL/EN oraz translate_error."""
+    """Weryfikuje detekcje jezyka, ui.json, przelaczanie PL/EN oraz translate_error.
+    EN: Verifies language detection, ui.json, PL/EN switching, and translate_error."""
 
     def setUp(self) -> None:
         self._prev_lang = i18n.get_language()

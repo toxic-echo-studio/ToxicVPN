@@ -1,4 +1,5 @@
-"""Glowne okno aplikacji ToxicVPN (GTK3)."""
+"""Glowne okno aplikacji ToxicVPN (GTK3).
+EN: Main window of the ToxicVPN application (GTK3)."""
 
 from __future__ import annotations
 
@@ -33,7 +34,8 @@ from ui.split_tunnel_view import SplitTunnelView
 
 
 class MainWindow(Gtk.ApplicationWindow):
-    """Bezstanowe okno glowne ToxicVPN z karta statusu, banerem alarmowym i 4 zakladkami."""
+    """Bezstanowe okno glowne ToxicVPN z karta statusu, banerem alarmowym i 4 zakladkami.
+    EN: Stateless ToxicVPN main window with a status card, alarm banner, and 4 tabs."""
 
     def __init__(self, app: Gtk.Application, app_dir: Path) -> None:
         super().__init__(application=app, title=t("app.window_title"))

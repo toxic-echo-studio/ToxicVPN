@@ -1,4 +1,5 @@
-"""Okno dialogowe O programie / About dla aplikacji ToxicVPN."""
+"""Okno dialogowe O programie / About dla aplikacji ToxicVPN.
+EN: About dialog window for the ToxicVPN application."""
 
 from __future__ import annotations
 
@@ -16,7 +17,8 @@ from core.i18n import t
 
 
 class AboutDialog(Gtk.Dialog):
-    """Wyświetla logo, nazwę programu, autora i link do Toxic Echo studio."""
+    """Wyświetla logo, nazwę programu, autora i link do Toxic Echo studio.
+    EN: Displays the logo, application name, author, and link to Toxic Echo studio."""
 
     def __init__(self, parent: Gtk.Window, app_dir: Path) -> None:
         super().__init__(

@@ -1,4 +1,5 @@
-"""Bezstratny parser plikow WireGuard .conf dla GUI (spojny z toxicvpn-helper)."""
+"""Bezstratny parser plikow WireGuard .conf dla GUI (spojny z toxicvpn-helper).
+EN: Lossless WireGuard .conf file parser for GUI (consistent with toxicvpn-helper)."""
 
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ from core.validator import validate_keepalive, validate_mtu
 
 @dataclasses.dataclass
 class ConfParseResult:
-    """Strukturalny wynik parsowania pliku .conf."""
+    """Strukturalny wynik parsowania pliku .conf.
+    EN: Structured result of parsing a .conf file."""
 
     user_text: str
     managed_block_text: str
@@ -69,7 +71,8 @@ def _extract_first_ipv4(value: str) -> Optional[str]:
 
 
 def parse_conf(conf_text: str) -> ConfParseResult:
-    """Bezstratnie parsuje .conf, rozdziela blok zarzadzany i wykrywa bledy."""
+    """Bezstratnie parsuje .conf, rozdziela blok zarzadzany i wykrywa bledy.
+    EN: Losslessly parses .conf, separates the managed block, and detects errors."""
     if _has_disallowed_control_chars(conf_text):
         return ConfParseResult(
             user_text="",
@@ -250,7 +253,8 @@ def apply_quick_settings(
     update_mtu: bool = False,
     update_keepalive: bool = False,
 ) -> str:
-    """Bezstratnie aktualizuje MTU i PersistentKeepalive bez dotykania AllowedIPs/Address."""
+    """Bezstratnie aktualizuje MTU i PersistentKeepalive bez dotykania AllowedIPs/Address.
+    EN: Losslessly updates MTU and PersistentKeepalive without touching AllowedIPs/Address."""
     if update_mtu:
         validate_mtu(mtu)
     if update_keepalive:
@@ -328,7 +332,8 @@ def preview_managed_block(
     split_mode: str,
     helper_path: str = HELPER_PATH,
 ) -> str:
-    """Generuje podglad bloku zarzadzanego tylko do odczytu w UI."""
+    """Generuje podglad bloku zarzadzanego tylko do odczytu w UI.
+    EN: Generates a read-only preview of the managed block in the UI."""
     lines = [
         "# Podglad tylko do odczytu (faktyczny blok zawsze deterministycznie regeneruje toxicvpn-helper)",
         MANAGED_BLOCK_BEGIN,

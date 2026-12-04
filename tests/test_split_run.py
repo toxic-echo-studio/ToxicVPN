@@ -1,4 +1,5 @@
-"""Testy jednostkowe wrappera uzytkownika bin/wg-split-run."""
+"""Testy jednostkowe wrappera uzytkownika bin/wg-split-run.
+EN: Unit tests for the user wrapper bin/wg-split-run."""
 
 from __future__ import annotations
 
@@ -31,7 +32,8 @@ def load_split_run_module() -> types.ModuleType:
 
 
 class TestSplitRun(unittest.TestCase):
-    """Weryfikuje gating VPN, skladnie CLI, obsluge grupy wg-split i shlex.join."""
+    """Weryfikuje gating VPN, skladnie CLI, obsluge grupy wg-split i shlex.join.
+    EN: Verifies VPN gating, CLI syntax, wg-split group handling, and shlex.join."""
 
     def setUp(self) -> None:
         self.mod = load_split_run_module()

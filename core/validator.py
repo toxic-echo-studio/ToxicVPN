@@ -1,4 +1,5 @@
-"""Walidacja nazw profili, parametrow sieciowych i ustawien toxicvpn."""
+"""Walidacja nazw profili, parametrow sieciowych i ustawien toxicvpn.
+EN: Validation of profile names, network parameters, and toxicvpn settings."""
 
 from __future__ import annotations
 
@@ -29,7 +30,8 @@ _PROTON_FULL_RE = re.compile(r"^([a-zA-Z]{2})-(?:free|plus|core)?-?(\d+)\.proton
 
 
 class ValidationError(ValueError):
-    """Blad walidacji danych wejsciowych w warstwie core."""
+    """Blad walidacji danych wejsciowych w warstwie core.
+    EN: Input validation error in the core layer."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -38,7 +40,8 @@ class ValidationError(ValueError):
 
 
 def is_wireguard_iface(sys_net_dir: Path, iface: str) -> bool:
-    """Sprawdza po <sys_net_dir>/<iface>/uevent, czy interfejs jest typu wireguard."""
+    """Sprawdza po <sys_net_dir>/<iface>/uevent, czy interfejs jest typu wireguard.
+    EN: Checks via <sys_net_dir>/<iface>/uevent whether the interface is of type wireguard."""
     uevent = sys_net_dir / iface / "uevent"
     try:
         content = uevent.read_text(encoding="utf-8", errors="replace")
@@ -52,7 +55,8 @@ def validate_profile_name(
     sys_net_dir: Path = SYS_CLASS_NET,
     check_iface_conflict: bool = True,
 ) -> str:
-    """Waliduje nazwe profilu: regex, czarna lista oraz kolizja z nie-WG interfejsem."""
+    """Waliduje nazwe profilu: regex, czarna lista oraz kolizja z nie-WG interfejsem.
+    EN: Validates a profile name: regex, blacklist, and collision with a non-WG interface."""
     if not isinstance(name, str) or not _PROFILE_RE.match(name):
         raise ValidationError("INVALID_PROFILE_NAME", f"Niepoprawna nazwa profilu: {name!r}")
     if name.lower() in FORBIDDEN_PROFILE_NAMES:
@@ -68,14 +72,16 @@ def validate_profile_name(
 
 
 def validate_iface_name(name: str) -> str:
-    """Waliduje nazwe interfejsu sieciowego."""
+    """Waliduje nazwe interfejsu sieciowego.
+    EN: Validates a network interface name."""
     if not isinstance(name, str) or not _IFACE_RE.match(name):
         raise ValidationError("INVALID_ARGS", f"Niepoprawna nazwa interfejsu: {name!r}")
     return name
 
 
 def validate_source_filename(name: str) -> str:
-    """Waliduje nazwe pliku zrodlowego .conf (bez sciezki)."""
+    """Waliduje nazwe pliku zrodlowego .conf (bez sciezki).
+    EN: Validates a source .conf filename (without path)."""
     if (
         not isinstance(name, str)
         or "/" in name
@@ -88,7 +94,8 @@ def validate_source_filename(name: str) -> str:
 
 
 def validate_ipv4(value: str, field_name: str = "ip") -> str:
-    """Waliduje pojedynczy adres IPv4 (bez CIDR i bez IPv6)."""
+    """Waliduje pojedynczy adres IPv4 (bez CIDR i bez IPv6).
+    EN: Validates a single IPv4 address (without CIDR and without IPv6)."""
     if not isinstance(value, str) or not value.strip() or "/" in value:
         raise ValidationError("INVALID_ARGS", f"Niepoprawny adres IPv4 w polu {field_name}: {value!r}")
     try:
@@ -98,7 +105,8 @@ def validate_ipv4(value: str, field_name: str = "ip") -> str:
 
 
 def validate_mtu(value: Optional[int]) -> Optional[int]:
-    """Waliduje wartosc MTU (None lub 1280..1500)."""
+    """Waliduje wartosc MTU (None lub 1280..1500).
+    EN: Validates an MTU value (None or 1280..1500)."""
     if value is None:
         return None
     if not isinstance(value, int) or isinstance(value, bool) or not (MTU_MIN <= value <= MTU_MAX):
@@ -107,7 +115,8 @@ def validate_mtu(value: Optional[int]) -> Optional[int]:
 
 
 def validate_keepalive(value: Optional[int]) -> Optional[int]:
-    """Waliduje wartosc PersistentKeepalive (None lub 0..65535)."""
+    """Waliduje wartosc PersistentKeepalive (None lub 0..65535).
+    EN: Validates a PersistentKeepalive value (None or 0..65535)."""
     if value is None:
         return None
     if not isinstance(value, int) or isinstance(value, bool) or not (KEEPALIVE_MIN <= value <= KEEPALIVE_MAX):
@@ -119,7 +128,8 @@ def validate_keepalive(value: Optional[int]) -> Optional[int]:
 
 
 def validate_profile_settings(settings: dict[str, Any], profile_kind: str) -> dict[str, Any]:
-    """Waliduje slownik ustawien profilu przed wyslaniem do toxicvpn-helper."""
+    """Waliduje slownik ustawien profilu przed wyslaniem do toxicvpn-helper.
+    EN: Validates the profile settings dict before sending to toxicvpn-helper."""
     if not isinstance(settings, dict):
         raise ValidationError("INVALID_ARGS", "Ustawienia profilu musza byc slownikiem.")
     if profile_kind not in ("full_tunnel", "custom"):
@@ -159,7 +169,8 @@ def validate_profile_settings(settings: dict[str, Any], profile_kind: str) -> di
 
 
 def suggest_profile_name(filename: str, existing_profiles: Iterable[str] = ()) -> str:
-    """Generuje zsanitowana, unikalna nazwe profilu <= 15 znakow (w tym heurystyke Protona)."""
+    """Generuje zsanitowana, unikalna nazwe profilu <= 15 znakow (w tym heurystyke Protona).
+    EN: Generates a sanitized, unique profile name <= 15 chars (including Proton heuristic)."""
     existing = set(existing_profiles)
     stem = filename[:-5] if filename.lower().endswith(".conf") else filename
 

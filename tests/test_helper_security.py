@@ -1,4 +1,5 @@
-"""Negatywne testy bezpieczenstwa dla install/toxicvpn-helper."""
+"""Negatywne testy bezpieczenstwa dla install/toxicvpn-helper.
+EN: Negative security tests for install/toxicvpn-helper."""
 
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ from tests.test_helper_unit import HelperTestBase, SAMPLE_PROTON_CONF
 
 
 class TestHelperSecurity(HelperTestBase):
-    """Weryfikuje niezmienniki bezpieczenstwa toxicvpn-helper."""
+    """Weryfikuje niezmienniki bezpieczenstwa toxicvpn-helper.
+    EN: Verifies security invariants of toxicvpn-helper."""
 
     def test_01_fake_unclosed_nested_or_duplicate_managed_blocks_rejected(self) -> None:
         payloads = [

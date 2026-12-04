@@ -1,4 +1,5 @@
-"""Generator i menedzer skrotow ~/.local/share/applications/wg-split-*.desktop."""
+"""Generator i menedzer skrotow ~/.local/share/applications/wg-split-*.desktop.
+EN: Generator and manager of ~/.local/share/applications/wg-split-*.desktop shortcuts."""
 
 from __future__ import annotations
 
@@ -19,19 +20,22 @@ _NEEDS_QUOTE_RE = re.compile(r'[\s"`$\\><~|&;()*?#\'!]')
 
 
 def _sanitize_desktop_value(value: str) -> str:
-    """Usuwa znaki nowej linii z wartosci pol .desktop, aby zapobiec wstrzykiwaniu kluczy."""
+    """Usuwa znaki nowej linii z wartosci pol .desktop, aby zapobiec wstrzykiwaniu kluczy.
+    EN: Removes newline characters from .desktop field values to prevent key injection."""
     return value.replace("\r", " ").replace("\n", " ").strip()
 
 
 def make_slug(app_name: str) -> str:
-    """Tworzy bezpieczny slug nazwy aplikacji dla pliku .desktop."""
+    """Tworzy bezpieczny slug nazwy aplikacji dla pliku .desktop.
+    EN: Creates a safe application name slug for the .desktop file."""
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "-", app_name.strip().lower()).strip("-_")
     cleaned = re.sub(r"-{2,}", "-", cleaned)
     return cleaned[:48] or "app"
 
 
 def escape_desktop_exec_arg(arg: str) -> str:
-    """Escapuje pojedynczy argument dla linii Exec= wg specyfikacji FreeDesktop."""
+    """Escapuje pojedynczy argument dla linii Exec= wg specyfikacji FreeDesktop.
+    EN: Escapes a single argument for the Exec= line per the FreeDesktop specification."""
     if not arg:
         return '""'
     if not _NEEDS_QUOTE_RE.search(arg):
@@ -75,7 +79,8 @@ def build_desktop_entry(
     comment: Optional[str] = None,
     browser_profile: Optional[str] = None,
 ) -> tuple[str, str]:
-    """Buduje (slug, zawartosc .desktop) z jawna flaga gatingu (Poprawka D)."""
+    """Buduje (slug, zawartosc .desktop) z jawna flaga gatingu (Poprawka D).
+    EN: Builds (slug, .desktop content) with an explicit gating flag (Patch D)."""
     if not cmd_args:
         raise ValueError("Lista cmd_args nie moze byc pusta.")
     if split_mode not in VALID_SPLIT_MODES or split_mode == "off":
@@ -127,7 +132,8 @@ def write_desktop_entry(
     browser_profile: Optional[str] = None,
     applications_dir: Path = DEFAULT_APPLICATIONS_DIR,
 ) -> Path:
-    """Zapisuje plik ~/.local/share/applications/wg-split-<slug>.desktop."""
+    """Zapisuje plik ~/.local/share/applications/wg-split-<slug>.desktop.
+    EN: Writes the ~/.local/share/applications/wg-split-<slug>.desktop file."""
     slug, content = build_desktop_entry(
         app_name,
         cmd_args,
@@ -145,7 +151,8 @@ def write_desktop_entry(
 
 
 def list_split_desktop_entries(applications_dir: Path = DEFAULT_APPLICATIONS_DIR) -> list[dict[str, str]]:
-    """Zwraca liste istniejacych skrotow wg-split-*.desktop."""
+    """Zwraca liste istniejacych skrotow wg-split-*.desktop.
+    EN: Returns a list of existing wg-split-*.desktop shortcuts."""
     if not applications_dir.is_dir():
         return []
     entries: list[dict[str, str]] = []
@@ -177,7 +184,8 @@ def list_split_desktop_entries(applications_dir: Path = DEFAULT_APPLICATIONS_DIR
 
 
 def remove_desktop_entry(slug: str, applications_dir: Path = DEFAULT_APPLICATIONS_DIR) -> bool:
-    """Usuwa skrot wg-split-<slug>.desktop. Zwraca True jesli plik istnial."""
+    """Usuwa skrot wg-split-<slug>.desktop. Zwraca True jesli plik istnial.
+    EN: Removes the wg-split-<slug>.desktop shortcut. Returns True if the file existed."""
     safe_slug = make_slug(slug)
     target = applications_dir / f"{DESKTOP_PREFIX}{safe_slug}.desktop"
     if target.is_file():
@@ -204,7 +212,8 @@ def resolve_desktop_dir(
     home_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> Path:
-    """Wykrywa rzeczywisty katalog pulpitu uzytkownika (xdg-user-dir -> user-dirs.dirs -> Pulpit/Desktop)."""
+    """Wykrywa rzeczywisty katalog pulpitu uzytkownika (xdg-user-dir -> user-dirs.dirs -> Pulpit/Desktop).
+    EN: Detects the user's actual desktop directory (xdg-user-dir -> user-dirs.dirs -> Pulpit/Desktop)."""
     home = home_dir or Path.home()
     run = cmd_runner or _default_cmd_runner
 
@@ -240,7 +249,8 @@ def resolve_desktop_dir(
 
 
 def build_app_desktop_entry(app_dir: Path, python_bin: str = "/usr/bin/python3") -> str:
-    """Generuje poprawny plik .desktop dla aplikacji ToxicVPN."""
+    """Generuje poprawny plik .desktop dla aplikacji ToxicVPN.
+    EN: Generates a valid .desktop file for the ToxicVPN application."""
     entry_script = str(app_dir / "toxicvpn.py")
     png_icon = app_dir / "assets" / "toxicvpn-logo.png"
     svg_icon = app_dir / "assets" / "toxicvpn.svg"
@@ -274,7 +284,8 @@ def get_app_shortcut_status(
     desktop_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> dict[str, Any]:
-    """Zwraca stan instalacji skrotow ToxicVPN w Menu XFCE i na Pulpicie."""
+    """Zwraca stan instalacji skrotow ToxicVPN w Menu XFCE i na Pulpicie.
+    EN: Returns the installation status of ToxicVPN shortcuts in the XFCE Menu and on the Desktop."""
     home = home_dir or Path.home()
     apps_dir = applications_dir or (home / ".local" / "share" / "applications")
     desk_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=cmd_runner)
@@ -297,7 +308,8 @@ def install_app_menu_shortcut(
     applications_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> Path:
-    """Tworzy ~/.local/share/applications/toxicvpn.desktop (0644) i odswieza baze menu."""
+    """Tworzy ~/.local/share/applications/toxicvpn.desktop (0644) i odswieza baze menu.
+    EN: Creates ~/.local/share/applications/toxicvpn.desktop (0644) and refreshes the menu database."""
     home = home_dir or Path.home()
     apps_dir = applications_dir or (home / ".local" / "share" / "applications")
     run = cmd_runner or _default_cmd_runner
@@ -316,7 +328,8 @@ def remove_app_menu_shortcut(
     applications_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> bool:
-    """Usuwa ~/.local/share/applications/toxicvpn.desktop i odswieza baze menu."""
+    """Usuwa ~/.local/share/applications/toxicvpn.desktop i odswieza baze menu.
+    EN: Removes ~/.local/share/applications/toxicvpn.desktop and refreshes the menu database."""
     home = home_dir or Path.home()
     apps_dir = applications_dir or (home / ".local" / "share" / "applications")
     run = cmd_runner or _default_cmd_runner
@@ -339,7 +352,8 @@ def install_app_desktop_shortcut(
     desktop_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> Path:
-    """Tworzy <desktop_dir>/toxicvpn.desktop (0755) i ustawia sume zaufania XFCE."""
+    """Tworzy <desktop_dir>/toxicvpn.desktop (0755) i ustawia sume zaufania XFCE.
+    EN: Creates <desktop_dir>/toxicvpn.desktop (0755) and sets the XFCE trust checksum."""
     home = home_dir or Path.home()
     run = cmd_runner or _default_cmd_runner
     target_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=run)
@@ -363,7 +377,8 @@ def remove_app_desktop_shortcut(
     desktop_dir: Optional[Path] = None,
     cmd_runner: Optional[Callable[[list[str]], tuple[int, str, str]]] = None,
 ) -> bool:
-    """Usuwa <desktop_dir>/toxicvpn.desktop."""
+    """Usuwa <desktop_dir>/toxicvpn.desktop.
+    EN: Removes <desktop_dir>/toxicvpn.desktop."""
     home = home_dir or Path.home()
     run = cmd_runner or _default_cmd_runner
     target_dir = desktop_dir or resolve_desktop_dir(home_dir=home, cmd_runner=run)
@@ -383,7 +398,8 @@ _BROWSER_TOKENS = ("firefox", "librewolf", "waterfox", "chrom", "brave", "vivald
 
 
 def is_browser_command(cmd_args: list[str]) -> bool:
-    """Sprawdza, czy komenda dotyczy przegladarki wymagajacej osobnego profilu."""
+    """Sprawdza, czy komenda dotyczy przegladarki wymagajacej osobnego profilu.
+    EN: Checks whether the command refers to a browser requiring a separate profile."""
     if not cmd_args:
         return False
     exe = os.path.basename(cmd_args[0]).lower()
@@ -391,7 +407,8 @@ def is_browser_command(cmd_args: list[str]) -> bool:
 
 
 def clean_desktop_exec(raw_exec: str) -> str:
-    """Usuwa kody pol FreeDesktop (%u, %F itp.) z linii Exec= pliku .desktop."""
+    """Usuwa kody pol FreeDesktop (%u, %F itp.) z linii Exec= pliku .desktop.
+    EN: Removes FreeDesktop field codes (%u, %F, etc.) from the Exec= line of a .desktop file."""
     stripped = raw_exec.strip()
     if not stripped:
         return ""
@@ -411,7 +428,8 @@ def clean_desktop_exec(raw_exec: str) -> str:
 def list_installed_applications(
     search_dirs: Optional[list[Path]] = None,
 ) -> list[dict[str, str]]:
-    """Skanuje zainstalowane pliki .desktop (Type=Application) do wyboru w Split Tunnelingu."""
+    """Skanuje zainstalowane pliki .desktop (Type=Application) do wyboru w Split Tunnelingu.
+    EN: Scans installed .desktop files (Type=Application) for selection in Split Tunneling."""
     dirs = search_dirs if search_dirs is not None else [
         DEFAULT_APPLICATIONS_DIR,
         Path("/usr/local/share/applications"),

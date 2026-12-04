@@ -1,4 +1,5 @@
-"""Wspolne stale warstwy uzytkownika toxicvpn (1:1 z docs/CONTRACTS.md)."""
+"""Wspolne stale warstwy uzytkownika toxicvpn (1:1 z docs/CONTRACTS.md).
+EN: Shared constants of the toxicvpn user layer (1:1 with docs/CONTRACTS.md)."""
 
 from __future__ import annotations
 

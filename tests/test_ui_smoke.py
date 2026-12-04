@@ -1,4 +1,5 @@
-"""Testy smoke i logiki prezentacyjnej UI dla toxicvpn."""
+"""Testy smoke i logiki prezentacyjnej UI dla toxicvpn.
+EN: Smoke and UI presentation logic tests for toxicvpn."""
 
 from __future__ import annotations
 
@@ -15,7 +16,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestUiHelpers(unittest.TestCase):
-    """Testuje czysta logike prezentacyjna w ui/helpers.py (bez gi)."""
+    """Testuje czysta logike prezentacyjna w ui/helpers.py (bez gi).
+    EN: Tests pure presentation logic in ui/helpers.py (without gi)."""
 
     def setUp(self) -> None:
         self._prev_lang = i18n.get_language()
@@ -108,7 +110,8 @@ class TestUiHelpers(unittest.TestCase):
 
 
 class TestAssetsAndUiCompilation(unittest.TestCase):
-    """Weryfikuje zasoby wizualne, kompilacje UI oraz opcjonalny import GTK3."""
+    """Weryfikuje zasoby wizualne, kompilacje UI oraz opcjonalny import GTK3.
+    EN: Verifies visual assets, UI compilation, and optional GTK3 import."""
 
     def test_svg_xml_and_css_selectors(self) -> None:
         logo_png = PROJECT_ROOT / "assets" / "toxicvpn-logo.png"

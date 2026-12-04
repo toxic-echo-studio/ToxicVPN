@@ -1,4 +1,5 @@
-"""Zakladka Ustawienia profilu, Edytor Raw .conf oraz dialog Adopcji."""
+"""Zakladka Ustawienia profilu, Edytor Raw .conf oraz dialog Adopcji.
+EN: Profile Settings tab, Raw .conf Editor, and Adoption dialog."""
 
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ from ui.helpers import kill_switch_label
 
 
 class AdoptDialog(Gtk.Dialog):
-    """Dialog skanowania i adopcji niezarzadzanych plikow .conf z /etc/wireguard/."""
+    """Dialog skanowania i adopcji niezarzadzanych plikow .conf z /etc/wireguard/.
+    EN: Dialog for scanning and adopting unmanaged .conf files from /etc/wireguard/."""
 
     def __init__(
         self,
@@ -153,7 +155,8 @@ class AdoptDialog(Gtk.Dialog):
 
 
 class ProfileSettingsView(Gtk.ScrolledWindow):
-    """Zakladka 1: zarzadzanie profilami, przelaczniki bezpieczenstwa, DNS, MTU."""
+    """Zakladka 1: zarzadzanie profilami, przelaczniki bezpieczenstwa, DNS, MTU.
+    EN: Tab 1: profile management, security toggles, DNS, MTU."""
 
     def __init__(
         self,
@@ -594,7 +597,8 @@ class ProfileSettingsView(Gtk.ScrolledWindow):
 
 
 class RawConfEditorView(Gtk.Box):
-    """Zakladka 3: Edytor Raw .conf z blokiem zarzadzanym RO i walidacja na zywo."""
+    """Zakladka 3: Edytor Raw .conf z blokiem zarzadzanym RO i walidacja na zywo.
+    EN: Tab 3: Raw .conf Editor with a read-only managed block and live validation."""
 
     def __init__(
         self,

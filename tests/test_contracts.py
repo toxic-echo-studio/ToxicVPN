@@ -1,4 +1,5 @@
-"""Testy struktury projektu, kontraktow i skryptow dla Iteracji 1 toxicvpn."""
+"""Testy struktury projektu, kontraktow i skryptow dla Iteracji 1 toxicvpn.
+EN: Project structure, contracts, and scripts tests for toxicvpn Iteration 1."""
 
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class TestIteration1Structure(unittest.TestCase):
-    """Weryfikuje istnienie wymaganych katalogow i plikow Iteracji 1."""
+    """Weryfikuje istnienie wymaganych katalogow i plikow Iteracji 1.
+    EN: Verifies the existence of required directories and files for Iteration 1."""
 
     REQUIRED_DIRS = (
         "docs",
@@ -50,7 +52,8 @@ class TestIteration1Structure(unittest.TestCase):
 
 
 class TestGitignoreRules(unittest.TestCase):
-    """Weryfikuje wykluczenia sekretow WireGuard i obrazow VM w .gitignore."""
+    """Weryfikuje wykluczenia sekretow WireGuard i obrazow VM w .gitignore.
+    EN: Verifies exclusions of WireGuard secrets and VM images in .gitignore."""
 
     def test_gitignore_blocks_sensitive_and_vm_patterns(self) -> None:
         content = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8")
@@ -72,7 +75,8 @@ class TestGitignoreRules(unittest.TestCase):
 
 
 class TestShellScriptsSyntax(unittest.TestCase):
-    """Weryfikuje poprawnosc skladni skryptow bash za pomoca bash -n."""
+    """Weryfikuje poprawnosc skladni skryptow bash za pomoca bash -n.
+    EN: Verifies bash script syntax validity using bash -n."""
 
     SCRIPTS = (
         "scripts/stage0_probe.sh",
@@ -93,7 +97,8 @@ class TestShellScriptsSyntax(unittest.TestCase):
 
 
 class TestDocsAndContractsConsistency(unittest.TestCase):
-    """Weryfikuje spojnosc SPEC_v5.1.md oraz CONTRACTS.md."""
+    """Weryfikuje spojnosc SPEC_v5.1.md oraz CONTRACTS.md.
+    EN: Verifies consistency between SPEC_v5.1.md and CONTRACTS.md."""
 
     @classmethod
     def setUpClass(cls) -> None:

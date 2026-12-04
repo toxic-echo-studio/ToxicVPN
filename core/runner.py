@@ -1,4 +1,5 @@
-"""Ustrukturyzowany wywolywacz toxicvpn-helper (direct / sudo -n / pkexec + async)."""
+"""Ustrukturyzowany wywolywacz toxicvpn-helper (direct / sudo -n / pkexec + async).
+EN: Structured toxicvpn-helper runner (direct / sudo -n / pkexec + async)."""
 
 from __future__ import annotations
 
@@ -13,7 +14,8 @@ from core.constants import CONVENIENT_COMMANDS, HELPER_PATH, PKEXEC_ONLY_COMMAND
 
 @dataclasses.dataclass
 class ExecResult:
-    """Surowy wynik wykonania podprocesu."""
+    """Surowy wynik wykonania podprocesu.
+    EN: Raw subprocess execution result."""
 
     returncode: int
     stdout: str = ""
@@ -22,7 +24,8 @@ class ExecResult:
 
 @dataclasses.dataclass
 class RunnerResult:
-    """Ujednolicony wynik wywolania podkomendy toxicvpn-helper."""
+    """Ujednolicony wynik wywolania podkomendy toxicvpn-helper.
+    EN: Unified result of a toxicvpn-helper subcommand invocation."""
 
     ok: bool
     command: str
@@ -63,7 +66,8 @@ def _try_parse_helper_json(stdout: str) -> Optional[dict[str, Any]]:
 
 
 class HelperRunner:
-    """Bezpieczny klient CLI dla /usr/libexec/toxicvpn-helper."""
+    """Bezpieczny klient CLI dla /usr/libexec/toxicvpn-helper.
+    EN: Secure CLI client for /usr/libexec/toxicvpn-helper."""
 
     def __init__(
         self,
@@ -111,7 +115,8 @@ class HelperRunner:
         try_sudo: bool = True,
         allow_pkexec: bool = True,
     ) -> RunnerResult:
-        """Uruchamia podkomende toxicvpn-helper z poprawnym routingiem transportu."""
+        """Uruchamia podkomende toxicvpn-helper z poprawnym routingiem transportu.
+        EN: Runs a toxicvpn-helper subcommand with proper transport routing."""
         full_args = [self.helper_path, command, *list(args)]
         stdin_text = json.dumps(stdin_json) if stdin_json is not None else None
 
@@ -201,7 +206,8 @@ class HelperRunner:
         try_sudo: bool = True,
         allow_pkexec: bool = True,
     ) -> threading.Thread:
-        """Uruchamia wywolanie w watku roboczym i przekazuje wynik przez dispatch_fn (np. GLib.idle_add)."""
+        """Uruchamia wywolanie w watku roboczym i przekazuje wynik przez dispatch_fn (np. GLib.idle_add).
+        EN: Runs the call in a worker thread and passes the result via dispatch_fn (e.g., GLib.idle_add)."""
 
         def _worker() -> None:
             result = self.run_helper(

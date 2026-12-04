@@ -4,6 +4,11 @@
 Dziala wylacznie z uprawnieniami zwyklego uzytkownika (zero SUID/sudo).
 Skladnia:
   wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]
+EN: wg-split-run - user wrapper launching applications in the wg-split group.
+
+Runs strictly with regular user privileges (zero SUID/sudo).
+Syntax:
+  wg-split-run [--require-vpn | --allow-without-vpn] -- <cmd> [args...]
 """
 
 from __future__ import annotations
@@ -42,7 +47,8 @@ SPLIT_ROUTE_TABLE = 51825
 
 @dataclasses.dataclass
 class SimpleCmdResult:
-    """Wynik pomocniczego wywolania podprocesu."""
+    """Wynik pomocniczego wywolania podprocesu.
+    EN: Result of an auxiliary subprocess call."""
 
     returncode: int
     stdout: str = ""
@@ -59,7 +65,8 @@ def _default_cmd_runner(argv: list[str]) -> SimpleCmdResult:
 
 @dataclasses.dataclass
 class SplitRunEnv:
-    """Wstrzykiwalne srodowisko dla testow jednostkowych wg-split-run."""
+    """Wstrzykiwalne srodowisko dla testow jednostkowych wg-split-run.
+    EN: Injectable environment for wg-split-run unit tests."""
 
     profiles_dir: Path = Path("/var/lib/toxicvpn/profiles")
     status_file: Path = Path("/run/toxicvpn/status.json")
@@ -75,7 +82,8 @@ class SplitRunEnv:
 
 
 def _notify_user(env: SplitRunEnv, title: str, body: str) -> None:
-    """Wysyla powiadomienie desktopowe (best-effort, nie rzuca bledow)."""
+    """Wysyla powiadomienie desktopowe (best-effort, nie rzuca bledow).
+    EN: Sends a desktop notification (best-effort, does not raise errors)."""
     try:
         env.cmd_runner(["notify-send", "-u", "critical", title, body])
     except Exception:
@@ -172,7 +180,8 @@ def _check_split_routing_without_root(env: SplitRunEnv, profile: str) -> bool:
 
 
 def _fetch_helper_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
-    """Pobiera pelny status z toxicvpn-helper; zwraca dict lub None przy bledzie/braku uprawnien."""
+    """Pobiera pelny status z toxicvpn-helper; zwraca dict lub None przy bledzie/braku uprawnien.
+    EN: Fetches full status from toxicvpn-helper; returns dict or None on error/missing permissions."""
     res = env.cmd_runner(["sudo", "-n", env.helper_path, "status"])
     if res.returncode != 0:
         return None
@@ -188,7 +197,8 @@ def _fetch_helper_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
 
 
 def _fetch_runtime_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
-    """Pobiera status z sudo -n helper status lub z /run/toxicvpn/status.json + weryfikacja bez roota."""
+    """Pobiera status z sudo -n helper status lub z /run/toxicvpn/status.json + weryfikacja bez roota.
+    EN: Fetches status from sudo -n helper status or /run/toxicvpn/status.json with rootless verification."""
     helper_data = _fetch_helper_status(env)
     if helper_data is not None:
         return helper_data
@@ -221,7 +231,8 @@ def _fetch_runtime_status(env: SplitRunEnv) -> Optional[dict[str, Any]]:
 
 
 def _parse_cli_args(argv: list[str]) -> tuple[tuple[str, Optional[str]], list[str]]:
-    """Zwraca ((gating_kind, expected_mode), cmd_args). Rzuca ValueError przy bledzie skladni."""
+    """Zwraca ((gating_kind, expected_mode), cmd_args). Rzuca ValueError przy bledzie skladni.
+    EN: Returns ((gating_kind, expected_mode), cmd_args). Raises ValueError on syntax error."""
     if "--" not in argv:
         raise ValueError("Brak separatora '--' przed komenda.")
     sep_idx = argv.index("--")
@@ -271,7 +282,8 @@ def _parse_cli_args(argv: list[str]) -> tuple[tuple[str, Optional[str]], list[st
 
 
 def run_split_cli(argv: list[str], env: Optional[SplitRunEnv] = None) -> int:
-    """Glowna funkcja wykonawcza wg-split-run."""
+    """Glowna funkcja wykonawcza wg-split-run.
+    EN: Main execution function of wg-split-run."""
     e = env or SplitRunEnv()
     init_i18n()
 

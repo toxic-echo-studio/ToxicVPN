@@ -1,4 +1,6 @@
-"""Zakladka Diagnostyka i instalacja (bez wywolywania apt)."""
+"""Zakladka Diagnostyka i instalacja (bez wywolywania apt).
+
+EN: Diagnostics and installation tab (without invoking apt)."""
 
 from __future__ import annotations
 
@@ -18,7 +20,9 @@ from core.runner import HelperRunner, RunnerResult
 
 
 class DiagnosticsView(Gtk.ScrolledWindow):
-    """Wyswietla stan systemu, tryb wygodny oraz gotowe do skopiowania bloki komend."""
+    """Wyswietla stan systemu, tryb wygodny oraz gotowe do skopiowania bloki komend.
+
+    EN: Displays system status, convenient mode, and ready-to-copy command blocks."""
 
     def __init__(
         self,

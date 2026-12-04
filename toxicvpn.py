@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Punkt wejscia aplikacji desktopowej ToxicVPN (Python 3 + GTK3)."""
+"""Punkt wejscia aplikacji desktopowej ToxicVPN (Python 3 + GTK3).
+EN: Entry point of the ToxicVPN desktop application (Python 3 + GTK3)."""
 
 from __future__ import annotations
 

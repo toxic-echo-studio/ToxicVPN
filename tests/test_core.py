@@ -1,4 +1,5 @@
-"""Testy jednostkowe warstwy core/ oraz spojnosci krzyzowej z toxicvpn-helper."""
+"""Testy jednostkowe warstwy core/ oraz spojnosci krzyzowej z toxicvpn-helper.
+EN: Unit tests for the core/ layer and cross-consistency with toxicvpn-helper."""
 
 from __future__ import annotations
 
@@ -15,7 +16,8 @@ from tests.test_helper_unit import SAMPLE_CUSTOM_CONF, SAMPLE_PROTON_CONF, load_
 
 
 class TestCoreValidator(unittest.TestCase):
-    """Testy walidacji nazw, IPv4, MTU, keepalive, ustawien i heurystyki nazw."""
+    """Testy walidacji nazw, IPv4, MTU, keepalive, ustawien i heurystyki nazw.
+    EN: Tests for validating names, IPv4, MTU, keepalive, settings, and name heuristics."""
 
     def test_profile_name_and_iface_conflict(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -77,7 +79,8 @@ class TestCoreValidator(unittest.TestCase):
 
 
 class TestCoreConfParserAndCrossConsistency(unittest.TestCase):
-    """Testy bezstratnego parsera .conf i spojnosci krzyzowej z toxicvpn-helper."""
+    """Testy bezstratnego parsera .conf i spojnosci krzyzowej z toxicvpn-helper.
+    EN: Tests for the lossless .conf parser and cross-consistency with toxicvpn-helper."""
 
     def test_lossless_quick_settings_and_preview(self) -> None:
         parsed = conf_parser.parse_conf(SAMPLE_PROTON_CONF)
@@ -176,7 +179,8 @@ class TestCoreConfParserAndCrossConsistency(unittest.TestCase):
 
 
 class TestCoreSystemProbe(unittest.TestCase):
-    """Testy bezstanowego odczytu stanu systemu i diagnostyki bez roota."""
+    """Testy bezstanowego odczytu stanu systemu i diagnostyki bez roota.
+    EN: Tests for stateless system state reading and rootless diagnostics."""
 
     def test_scan_interfaces_and_diagnostics(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -301,7 +305,8 @@ class TestCoreSystemProbe(unittest.TestCase):
 
 
 class TestCoreRunner(unittest.TestCase):
-    """Testy routingu transportu direct / sudo -n / pkexec oraz watkow async."""
+    """Testy routingu transportu direct / sudo -n / pkexec oraz watkow async.
+    EN: Tests for direct / sudo -n / pkexec transport routing and async threads."""
 
     def test_sudo_fallback_to_pkexec_and_no_escalation_on_helper_error(self) -> None:
         calls: list[tuple[list[str], Optional[str]]] = []
@@ -390,7 +395,8 @@ class TestCoreRunner(unittest.TestCase):
 
 
 class TestCoreDesktopGen(unittest.TestCase):
-    """Testy generatora skrotow .desktop."""
+    """Testy generatora skrotow .desktop.
+    EN: Tests for the .desktop shortcut generator."""
 
     def test_build_write_list_and_remove_desktop_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

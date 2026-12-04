@@ -1,4 +1,6 @@
-"""Czysta logika prezentacyjna UI (bez importu gi - w pelni testowalna w stdlib)."""
+"""Czysta logika prezentacyjna UI (bez importu gi - w pelni testowalna w stdlib).
+
+EN: Pure UI presentation logic (without gi import - fully testable with stdlib)."""
 
 from __future__ import annotations
 
@@ -9,7 +11,9 @@ from core.i18n import t
 
 
 def format_bytes(num_bytes: int) -> str:
-    """Formatuje liczbe bajtow na czytelna jednostke binarna (B, KiB, MiB, GiB, TiB)."""
+    """Formatuje liczbe bajtow na czytelna jednostke binarna (B, KiB, MiB, GiB, TiB).
+
+    EN: Formats a byte count into a human-readable binary unit (B, KiB, MiB, GiB, TiB)."""
     val = max(0, int(num_bytes))
     units = ("B", "KiB", "MiB", "GiB", "TiB")
     idx = 0
@@ -23,7 +27,9 @@ def format_bytes(num_bytes: int) -> str:
 
 
 def format_rate(bytes_per_sec: float) -> str:
-    """Formatuje przeplywnosc w bajtach/s na czytelna jednostke."""
+    """Formatuje przeplywnosc w bajtach/s na czytelna jednostke.
+
+    EN: Formats throughput in bytes/s into a human-readable unit."""
     rate = max(0.0, float(bytes_per_sec))
     if rate < 1024.0:
         return f"{int(round(rate))} B/s"
@@ -37,7 +43,9 @@ def format_rate(bytes_per_sec: float) -> str:
 
 
 def format_handshake_age(epoch_ts: int, now_ts: Optional[float] = None) -> str:
-    """Formatuje wiek ostatniego handshake WireGuard."""
+    """Formatuje wiek ostatniego handshake WireGuard.
+
+    EN: Formats the age of the last WireGuard handshake."""
     if not epoch_ts or epoch_ts <= 0:
         return t("helpers.no_handshake")
     ref = time.time() if now_ts is None else float(now_ts)
@@ -52,7 +60,9 @@ def format_handshake_age(epoch_ts: int, now_ts: Optional[float] = None) -> str:
 
 
 def kill_switch_label(split_mode: str) -> str:
-    """Zwraca dynamiczna etykiete przelacznika Kill Switch zaleznie od split_mode."""
+    """Zwraca dynamiczna etykiete przelacznika Kill Switch zaleznie od split_mode.
+
+    EN: Returns the dynamic label of the Kill Switch toggle depending on split_mode."""
     if split_mode == "only_in_tunnel":
         return t("helpers.ks_strict_split")
     return t("helpers.ks_session")
@@ -64,7 +74,9 @@ def compute_action_state(
     active_profile: Optional[str],
     busy: bool,
 ) -> dict[str, Any]:
-    """Wyznacza stan i etykiete glownego przycisku akcji oraz dostepnosc edycji."""
+    """Wyznacza stan i etykiete glownego przycisku akcji oraz dostepnosc edycji.
+
+    EN: Determines the state and label of the main action button and edit availability."""
     helper_ok = helper_status == "ok"
     can_modify = helper_ok and not busy
 
@@ -101,7 +113,9 @@ def compute_action_state(
 
 
 def format_nft_flags(nft_meta: Optional[dict[str, Any]]) -> list[tuple[str, bool]]:
-    """Buduje liste pigułek flag odczytanych z komentarza tabeli nftables."""
+    """Buduje liste pigułek flag odczytanych z komentarza tabeli nftables.
+
+    EN: Builds a list of flag pills read from the nftables table comment."""
     if not nft_meta:
         return [
             (t("helpers.flags_ks", state="?"), False),
@@ -123,7 +137,9 @@ def format_nft_flags(nft_meta: Optional[dict[str, Any]]) -> list[tuple[str, bool
 
 
 def tunnel_kind_badge(meta: Optional[dict[str, Any]]) -> tuple[str, bool]:
-    """Zwraca etykiete i flage wyroznienia dla plakietki trybu tunelu w naglowku."""
+    """Zwraca etykiete i flage wyroznienia dla plakietki trybu tunelu w naglowku.
+
+    EN: Returns the label and highlight flag for the tunnel mode badge in the header."""
     if not meta:
         return ("", False)
     kind = str(meta.get("profile_kind", "custom"))
