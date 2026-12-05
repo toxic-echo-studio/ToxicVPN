@@ -186,7 +186,7 @@
   "split.desktop_cmd_label": "Komenda:",
   "split.desktop_cmd_placeholder": "np. firefox",
   "split.chk_browser_prof": "Osobny profil przeglądarki (nazwa):",
-  "split.btn_create_desktop": "Utwórz skrót .desktop",
+  "split.btn_create_desktop": "Utwórz skrót",
   "split.saved": "Zapisano tryb Split Tunnelingu dla '{profile}'.",
   "split.save_error": "Błąd zapisu Split ({code}): {message}",
   "split.launch_empty": "Podaj komendę aplikacji do uruchomienia w wg-split.",

@@ -117,7 +117,7 @@ Struktura katalogów projektu:
 3. WYMAGANIA SYSTEMOWE I INSTALACJA
 -----------------------------------
 Instalacja z gotowej paczki .deb z Releases (Debian 13):
-  sudo apt install ./toxicvpn_0.3.0_all.deb
+  sudo apt install ./toxicvpn_0.3.1_all.deb
 
 Wymagane pakiety na Debian 13 (trixie) / XFCE (ręczna instalacja ze źródeł):
   sudo apt update && sudo apt install -y \
@@ -290,6 +290,11 @@ Testy E2E na testowej VM Debian 13 (QEMU/KVM):
 
 7. HISTORIA ZMIAN
 -----------------
+0.3.1 (2026-12-05):
+  - UI: skrócono etykietę przycisku tworzenia skrótu w sekcji Split Tunneling
+    ("Utwórz skrót").
+  - Podniesiono wersję aplikacji do 0.3.1 oraz datę rewizji (2026-12-05).
+
 0.3.0 (2026-12-03):
   - Pełna refaktoryzacja i weryfikacja spójności pod ToxicVPN v0.3.0.
   - Zmiana nazwy z wg-gui na ToxicVPN.

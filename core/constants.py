@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-APP_VERSION = "0.3.0"
-APP_REVISION_DATE = "2026-12-03"
+APP_VERSION = "0.3.1"
+APP_REVISION_DATE = "2026-12-05"
 HELPER_API_VERSION = 1
 HELPER_PATH = "/usr/libexec/toxicvpn-helper"
 POLICY_PATH = "/usr/share/polkit-1/actions/org.toxicecho.toxicvpn.helper.policy"

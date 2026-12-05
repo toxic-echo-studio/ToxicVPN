@@ -90,16 +90,16 @@ ToxicVPN to bezstanowa aplikacja desktopowa do zarządzania tunelami WireGuard n
 ### 3. WYMAGANIA SYSTEMOWE I INSTALACJA
 **Instalacja z gotowej paczki .deb z Releases (Debian 13):**
 ```bash
-sudo apt install ./toxicvpn_0.3.0_all.deb
+sudo apt install ./toxicvpn_0.3.1_all.deb
 ```
 
 **Weryfikacja podpisu GPG paczki `.deb` (opcjonalnie, zalecane):**
 - Klucz publiczny: [KEYS.asc](KEYS.asc) (dostępny także jako załącznik w Releases)
 - Fingerprint: `55B1 F5E9 342F 388E 6F06 483C 34A8 5D45 4D1F D3BC`
 ```bash
-curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.0/KEYS.asc
+curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.1/KEYS.asc
 gpg --import KEYS.asc
-gpg --verify toxicvpn_0.3.0_all.deb.asc toxicvpn_0.3.0_all.deb
+gpg --verify toxicvpn_0.3.1_all.deb.asc toxicvpn_0.3.1_all.deb
 ```
 
 **Wymagane pakiety na Debian 13 (trixie) / XFCE (ręczna instalacja ze źródeł):**
@@ -215,6 +215,10 @@ dpkg-buildpackage -us -uc
 ```
 
 ### 8. HISTORIA ZMIAN
+**0.3.1 (2026-12-05):**
+- UI: skrócono etykietę przycisku tworzenia skrótu w sekcji Split Tunneling (`Utwórz skrót`).
+- Podniesiono wersję aplikacji do `0.3.1` oraz datę rewizji (`2026-12-05`).
+
 **0.3.0 (2026-12-03):**
 - Pełna refaktoryzacja i weryfikacja spójności pod ToxicVPN v0.3.0.
 - Zmiana nazwy z wg-gui na ToxicVPN.
@@ -307,16 +311,16 @@ Live kernel reads (`wg`, `nft -j`, `/sys/class/net/`, `systemctl`, `ip rule`) an
 ### 3. SYSTEM REQUIREMENTS AND INSTALLATION
 **Installing from a release .deb package (Debian 13):**
 ```bash
-sudo apt install ./toxicvpn_0.3.0_all.deb
+sudo apt install ./toxicvpn_0.3.1_all.deb
 ```
 
 **Verifying the `.deb` GPG signature (optional, recommended):**
 - Public key: [KEYS.asc](KEYS.asc) (also attached in GitHub Releases)
 - Fingerprint: `55B1 F5E9 342F 388E 6F06 483C 34A8 5D45 4D1F D3BC`
 ```bash
-curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.0/KEYS.asc
+curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.1/KEYS.asc
 gpg --import KEYS.asc
-gpg --verify toxicvpn_0.3.0_all.deb.asc toxicvpn_0.3.0_all.deb
+gpg --verify toxicvpn_0.3.1_all.deb.asc toxicvpn_0.3.1_all.deb
 ```
 
 **Required packages on Debian 13 (trixie) / XFCE (manual source setup):**
@@ -432,6 +436,10 @@ dpkg-buildpackage -us -uc
 ```
 
 ### 8. CHANGELOG
+**0.3.1 (2026-12-05):**
+- UI: shortened the Polish desktop shortcut button label in Split Tunneling (`Utwórz skrót`).
+- Bumped application version to `0.3.1` and updated revision date (`2026-12-05`).
+
 **0.3.0 (2026-12-03):**
 - Full refactoring and consistency verification for ToxicVPN v0.3.0.
 - Renamed from wg-gui to ToxicVPN.
