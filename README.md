@@ -90,16 +90,16 @@ ToxicVPN to bezstanowa aplikacja desktopowa do zarządzania tunelami WireGuard n
 ### 3. WYMAGANIA SYSTEMOWE I INSTALACJA
 **Instalacja z gotowej paczki .deb z Releases (Debian 13):**
 ```bash
-sudo apt install ./toxicvpn_0.3.1_all.deb
+sudo apt install ./toxicvpn_0.3.2_all.deb
 ```
 
 **Weryfikacja podpisu GPG paczki `.deb` (opcjonalnie, zalecane):**
 - Klucz publiczny: [KEYS.asc](KEYS.asc) (dostępny także jako załącznik w Releases)
 - Fingerprint: `55B1 F5E9 342F 388E 6F06 483C 34A8 5D45 4D1F D3BC`
 ```bash
-curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.1/KEYS.asc
+curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.2/KEYS.asc
 gpg --import KEYS.asc
-gpg --verify toxicvpn_0.3.1_all.deb.asc toxicvpn_0.3.1_all.deb
+gpg --verify toxicvpn_0.3.2_all.deb.asc toxicvpn_0.3.2_all.deb
 ```
 
 **Wymagane pakiety na Debian 13 (trixie) / XFCE (ręczna instalacja ze źródeł):**
@@ -215,6 +215,13 @@ dpkg-buildpackage -us -uc
 ```
 
 ### 8. HISTORIA ZMIAN
+**0.3.2 (2026-12-05):**
+- Odzyskiwanie osieroconych profili zarządzanych (blok `TOXICVPN MANAGED` bez metadanych w `/var/lib/toxicvpn`) przez okno adopcji; metadane są dodatkowo kopiowane do `/etc/wireguard/.toxicvpn-archive/state/`.
+- `postinst`: migracja z `wg-gui`, brak resetu właściciela istniejącego `/var/lib/toxicvpn`, automatyczne odtwarzanie metadanych z kopii.
+- `postrm` (purge): przywraca oryginalne pliki `.conf` z `VPNbak0` przed usunięciem stanu.
+- Paczka zawiera `/usr/share/toxicvpn/install/` (komendy z zakładki Diagnostyka), brak `__pycache__`, zależność od `sudo`.
+- GUI: komunikat wskazuje dyrektywę blokującą adopcję; błędy helpera trafiają do `~/.cache/toxicvpn/last_error.log`.
+
 **0.3.1 (2026-12-05):**
 - UI: skrócono etykietę przycisku tworzenia skrótu w sekcji Split Tunneling (`Utwórz skrót`).
 - Podniesiono wersję aplikacji do `0.3.1` oraz datę rewizji (`2026-12-05`).
@@ -311,16 +318,16 @@ Live kernel reads (`wg`, `nft -j`, `/sys/class/net/`, `systemctl`, `ip rule`) an
 ### 3. SYSTEM REQUIREMENTS AND INSTALLATION
 **Installing from a release .deb package (Debian 13):**
 ```bash
-sudo apt install ./toxicvpn_0.3.1_all.deb
+sudo apt install ./toxicvpn_0.3.2_all.deb
 ```
 
 **Verifying the `.deb` GPG signature (optional, recommended):**
 - Public key: [KEYS.asc](KEYS.asc) (also attached in GitHub Releases)
 - Fingerprint: `55B1 F5E9 342F 388E 6F06 483C 34A8 5D45 4D1F D3BC`
 ```bash
-curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.1/KEYS.asc
+curl -fsSLO https://github.com/toxic-echo-studio/ToxicVPN/releases/download/v0.3.2/KEYS.asc
 gpg --import KEYS.asc
-gpg --verify toxicvpn_0.3.1_all.deb.asc toxicvpn_0.3.1_all.deb
+gpg --verify toxicvpn_0.3.2_all.deb.asc toxicvpn_0.3.2_all.deb
 ```
 
 **Required packages on Debian 13 (trixie) / XFCE (manual source setup):**

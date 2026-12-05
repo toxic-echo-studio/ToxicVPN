@@ -4,12 +4,16 @@ EN: Unit tests for the core/ layer and cross-consistency with toxicvpn-helper.""
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import threading
 import types
 import unittest
 from pathlib import Path
 from typing import Any, Optional
+
+# Izolacja logu bledow runnera od prawdziwego ~/.cache uzytkownika
+os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="toxicvpn-test-cache-")
 
 from core import conf_parser, desktop_gen, runner, system_probe, validator
 from tests.test_helper_unit import SAMPLE_CUSTOM_CONF, SAMPLE_PROTON_CONF, load_helper_module
@@ -575,6 +579,53 @@ class TestCoreDesktopGen(unittest.TestCase):
             self.assertEqual(apps[0]["name"], "Firefox Custom")
             self.assertEqual(apps[0]["cmd"], "firefox-esr")
             self.assertEqual(apps[0]["icon"], "firefox")
+
+
+class TestRunnerErrorLog(unittest.TestCase):
+    """Log ostatnich bledow helpera.
+    EN: Last helper errors log."""
+
+    def test_failure_is_logged_without_stdin_secrets(self) -> None:
+        def fake_exec(argv: list[str], stdin_text: Optional[str] = None) -> runner.ExecResult:
+            return runner.ExecResult(1, json.dumps({"ok": False, "command": "adopt", "error_code": "PERMISSION_ERROR", "message": "zle"}), "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("XDG_CACHE_HOME")
+            os.environ["XDG_CACHE_HOME"] = tmp
+            try:
+                r = runner.HelperRunner(cmd_runner=fake_exec)
+                res = r.run_helper("adopt", ["scan"], try_sudo=False)
+                self.assertFalse(res.ok)
+                log = (Path(tmp) / "toxicvpn" / "last_error.log").read_text(encoding="utf-8")
+                self.assertIn("PERMISSION_ERROR", log)
+                self.assertIn("cmd=adopt", log)
+            finally:
+                if old is not None:
+                    os.environ["XDG_CACHE_HOME"] = old
+
+
+class TestDebianScripts(unittest.TestCase):
+    """Statyczne kontrole skryptow maintainera.
+    EN: Static checks of maintainer scripts."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def test_postinst_does_not_reset_existing_state_dir_owner(self) -> None:
+        text = (self.ROOT / "debian" / "postinst").read_text(encoding="utf-8")
+        self.assertIn('if [ ! -d "$STATE_DIR" ]', text)
+        self.assertNotIn("install -d -o root -g root -m 0750 /var/lib/toxicvpn /var/lib/toxicvpn/profiles", text)
+
+    def test_postrm_restores_originals_before_purge(self) -> None:
+        text = (self.ROOT / "debian" / "postrm").read_text(encoding="utf-8")
+        self.assertLess(text.index("VPNbak0"), text.index("rm -rf /var/lib/toxicvpn"))
+
+    def test_package_ships_install_dir_for_diagnostics_commands(self) -> None:
+        text = (self.ROOT / "debian" / "install").read_text(encoding="utf-8")
+        self.assertIn("install/toxicvpn-helper usr/share/toxicvpn/install", text)
+
+    def test_control_depends_on_sudo(self) -> None:
+        text = (self.ROOT / "debian" / "control").read_text(encoding="utf-8")
+        self.assertIn(" sudo,", text)
 
 
 if __name__ == "__main__":

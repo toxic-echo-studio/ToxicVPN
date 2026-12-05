@@ -1269,6 +1269,97 @@ class TestHelperUnit(HelperTestBase):
         self.assertEqual(parsed_dns.extracted_tunnel_dns, "10.2.0.1")
         self.assertEqual(parsed_dns.profile_kind, "full_tunnel")
 
+class TestOrphanRecovery(HelperTestBase):
+    """Odzyskiwanie osieroconych profili zarzadzanych po utracie /var/lib/toxicvpn.
+    EN: Recovery of orphaned managed profiles after /var/lib/toxicvpn was lost."""
+
+    def _make_orphan(self, name: str = "proton-pl") -> None:
+        rc, _ = self._import_proton(name)
+        self.assertEqual(rc, 0)
+        meta = self.env.profiles_dir / f"{name}.json"
+        self.assertTrue(meta.is_file())
+        meta.unlink()
+        self.env.manifest_file.unlink()
+
+    def test_scan_marks_orphan_without_forbidden_flag(self) -> None:
+        self._make_orphan()
+        rc, resp = self.helper.dispatch(["adopt", "scan"])
+        self.assertEqual(rc, 0)
+        files = resp["data"]["unmanaged_files"]
+        self.assertEqual(len(files), 1)
+        self.assertTrue(files[0]["orphan"])
+        self.assertFalse(files[0]["has_forbidden"])
+        self.assertEqual(files[0]["suggested_profile"], "proton-pl")
+
+    def test_recover_orphan_restores_metadata_and_keeps_bak0(self) -> None:
+        self._make_orphan()
+        bak0 = self.env.wg_dir / "proton-pl.conf.VPNbak0"
+        bak0_before = bak0.read_text(encoding="utf-8")
+        rc, resp = self.helper.dispatch(
+            ["adopt", "import", "proton-pl"],
+            json.dumps({"source_filename": "proton-pl.conf"}),
+        )
+        self.assertEqual(rc, 0, resp)
+        self.assertTrue((self.env.profiles_dir / "proton-pl.json").is_file())
+        self.assertEqual(bak0.read_text(encoding="utf-8"), bak0_before)
+        conf_text = (self.env.wg_dir / "proton-pl.conf").read_text(encoding="utf-8")
+        self.assertEqual(conf_text.count("BEGIN TOXICVPN MANAGED"), 1)
+
+    def test_recover_orphan_uses_archived_settings(self) -> None:
+        rc, _ = self._import_proton("proton-pl", {"settings": {"split_mode": "only_in_tunnel"}})
+        self.assertEqual(rc, 0)
+        (self.env.profiles_dir / "proton-pl.json").unlink()
+        self.env.manifest_file.unlink()
+        rc, resp = self.helper.dispatch(
+            ["adopt", "import", "proton-pl"],
+            json.dumps({"source_filename": "proton-pl.conf"}),
+        )
+        self.assertEqual(rc, 0, resp)
+        meta = json.loads((self.env.profiles_dir / "proton-pl.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["split_mode"], "only_in_tunnel")
+
+    def test_recover_orphan_without_bak0_rebuilds_original(self) -> None:
+        self._make_orphan()
+        (self.env.wg_dir / "proton-pl.conf.VPNbak0").unlink()
+        rc, resp = self.helper.dispatch(
+            ["adopt", "import", "proton-pl"],
+            json.dumps({"source_filename": "proton-pl.conf"}),
+        )
+        self.assertEqual(rc, 0, resp)
+        bak0_text = (self.env.wg_dir / "proton-pl.conf.VPNbak0").read_text(encoding="utf-8")
+        self.assertNotIn("TOXICVPN", bak0_text)
+        self.assertIn("DNS = 10.2.0.1", bak0_text)
+
+    def test_recover_requires_same_profile_name(self) -> None:
+        self._make_orphan()
+        rc, resp = self.helper.dispatch(
+            ["adopt", "import", "other"],
+            json.dumps({"source_filename": "proton-pl.conf"}),
+        )
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(resp["error_code"], "INVALID_ARGS")
+
+    def test_scan_reports_forbidden_detail(self) -> None:
+        self.env.wg_dir.mkdir(parents=True, exist_ok=True)
+        bad = SAMPLE_PROTON_CONF.replace("[Peer]", "PostUp = echo x\n[Peer]", 1)
+        (self.env.wg_dir / "bad.conf").write_text(bad, encoding="utf-8")
+        rc, resp = self.helper.dispatch(["adopt", "scan"])
+        self.assertEqual(rc, 0)
+        entry = resp["data"]["unmanaged_files"][0]
+        self.assertTrue(entry["has_forbidden"])
+        self.assertIn("PostUp", entry["forbidden_detail"])
+
+    def test_derive_settings_from_managed_block(self) -> None:
+        raw = (
+            "[Interface]\n# TOXICVPN-DISABLED-DNS: DNS = 10.2.0.1\n"
+            "# --- BEGIN TOXICVPN MANAGED ---\nTable = off\nMTU = 1380\n"
+            "# --- END TOXICVPN MANAGED ---\n"
+        )
+        self.assertEqual(
+            self.mod.derive_settings_from_managed(raw),
+            {"split_mode": "only_in_tunnel", "mtu": 1380},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

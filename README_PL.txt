@@ -117,7 +117,7 @@ Struktura katalogów projektu:
 3. WYMAGANIA SYSTEMOWE I INSTALACJA
 -----------------------------------
 Instalacja z gotowej paczki .deb z Releases (Debian 13):
-  sudo apt install ./toxicvpn_0.3.1_all.deb
+  sudo apt install ./toxicvpn_0.3.2_all.deb
 
 Wymagane pakiety na Debian 13 (trixie) / XFCE (ręczna instalacja ze źródeł):
   sudo apt update && sudo apt install -y \
@@ -290,6 +290,16 @@ Testy E2E na testowej VM Debian 13 (QEMU/KVM):
 
 7. HISTORIA ZMIAN
 -----------------
+0.3.2 (2026-12-05):
+  - Odzyskiwanie osieroconych profili zarządzanych (blok TOXICVPN MANAGED bez metadanych w
+    /var/lib/toxicvpn) przez okno adopcji; metadane kopiowane też do
+    /etc/wireguard/.toxicvpn-archive/state/.
+  - postinst: migracja z wg-gui, brak resetu właściciela istniejącego /var/lib/toxicvpn,
+    automatyczne odtwarzanie metadanych z kopii.
+  - postrm (purge): przywraca oryginalne pliki .conf z VPNbak0 przed usunięciem stanu.
+  - Paczka zawiera /usr/share/toxicvpn/install/ (komendy z Diagnostyki), brak __pycache__, zależność od sudo.
+  - GUI wskazuje dyrektywę blokującą adopcję; błędy helpera trafiają do ~/.cache/toxicvpn/last_error.log.
+
 0.3.1 (2026-12-05):
   - UI: skrócono etykietę przycisku tworzenia skrótu w sekcji Split Tunneling
     ("Utwórz skrót").

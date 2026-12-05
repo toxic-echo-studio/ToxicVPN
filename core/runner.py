@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import subprocess
 import threading
+import time
+from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from core.constants import CONVENIENT_COMMANDS, HELPER_PATH, PKEXEC_ONLY_COMMANDS
@@ -35,6 +38,34 @@ class RunnerResult:
     exit_code: int
     transport: str
     cancelled: bool = False
+
+
+def _error_log_path() -> Path:
+    """Sciezka logu ostatnich bledow helpera (XDG cache).
+    EN: Path of the last helper errors log (XDG cache)."""
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "toxicvpn" / "last_error.log"
+
+
+def _log_failure(command: str, args: Sequence[str], result: "RunnerResult") -> None:
+    """Dopisuje blad helpera do logu (bez sekretow: tylko komenda, argumenty, kod i komunikat).
+    EN: Appends a helper failure to the log (no secrets: only command, args, code and message)."""
+    if result.ok or result.cancelled:
+        return
+    try:
+        path = _error_log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > 256 * 1024:
+            path.write_text("", encoding="utf-8")
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        line = (
+            f"{stamp} cmd={command} args={list(args)} transport={result.transport} "
+            f"exit={result.exit_code} code={result.error_code} msg={result.message}\n"
+        )
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
 
 
 def _default_exec(argv: list[str], stdin_text: Optional[str] = None) -> ExecResult:
@@ -107,6 +138,23 @@ class HelperRunner:
         )
 
     def run_helper(
+        self,
+        command: str,
+        args: Sequence[str] = (),
+        *,
+        stdin_json: Optional[dict[str, Any]] = None,
+        try_sudo: bool = True,
+        allow_pkexec: bool = True,
+    ) -> RunnerResult:
+        """Uruchamia podkomende helpera i loguje niepowodzenia.
+        EN: Runs a helper subcommand and logs failures."""
+        result = self._run_helper_impl(
+            command, args, stdin_json=stdin_json, try_sudo=try_sudo, allow_pkexec=allow_pkexec
+        )
+        _log_failure(command, args, result)
+        return result
+
+    def _run_helper_impl(
         self,
         command: str,
         args: Sequence[str] = (),

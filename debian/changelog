@@ -1,3 +1,13 @@
+toxicvpn (0.3.2) trixie; urgency=medium
+
+  * Release 0.3.2: odzyskiwanie osieroconych profili zarzadzanych, kopia
+    metadanych w /etc/wireguard/.toxicvpn-archive/state, migracja z wg-gui,
+    postinst bez resetu wlasciciela /var/lib/toxicvpn, postrm przy purge
+    przywraca oryginalne .conf, install/ w paczce, zaleznosc od sudo,
+    log bledow helpera w ~/.cache/toxicvpn/last_error.log.
+
+ -- Mighn Taghor <mighn@toxic-echo.studio>  Sat, 05 Dec 2026 22:50:00 +0100
+
 toxicvpn (0.3.1) trixie; urgency=medium
 
   * Release 0.3.1: Skrocenie etykiety przycisku tworzenia skrotu w sekcji

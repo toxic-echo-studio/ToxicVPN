@@ -7,3 +7,5 @@ bin/wg-split-run usr/share/toxicvpn/bin
 install/toxicvpn-helper usr/libexec
 install/org.toxicecho.toxicvpn.helper.policy usr/share/polkit-1/actions
 packaging/toxicvpn.desktop usr/share/applications
+install/toxicvpn-helper usr/share/toxicvpn/install
+install/org.toxicecho.toxicvpn.helper.policy usr/share/toxicvpn/install

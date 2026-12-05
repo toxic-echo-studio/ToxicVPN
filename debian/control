@@ -17,6 +17,7 @@ Depends:
  wireguard-tools,
  nftables,
  iproute2,
+ sudo,
  polkitd,
  pkexec,
  mate-polkit | polkit-1-auth-agent,

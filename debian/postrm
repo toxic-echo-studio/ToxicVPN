@@ -1,11 +1,31 @@
 #!/bin/sh
 set -e
 
+WG_DIR=/etc/wireguard
+STATE_DIR=/var/lib/toxicvpn
+
 case "$1" in
     purge)
         if [ -x /usr/libexec/toxicvpn-helper ]; then
             /usr/libexec/toxicvpn-helper emergency-reset >/dev/null 2>&1 || true
         fi
+        # Przywroc oryginalne pliki .conf (VPNbak0) przed skasowaniem stanu,
+        # zeby nie zostawic profili z blokiem MANAGED bez metadanych.
+        if [ -d "$STATE_DIR/profiles" ]; then
+            for j in "$STATE_DIR"/profiles/*.json; do
+                [ -f "$j" ] || continue
+                name=$(basename "$j" .json)
+                case "$name" in
+                    *[!a-zA-Z0-9_-]*|"") continue ;;
+                esac
+                bak="$WG_DIR/$name.conf.VPNbak0"
+                if [ -f "$bak" ] && ! grep -q 'TOXICVPN MANAGED' "$bak" 2>/dev/null; then
+                    systemctl stop "wg-quick@$name" >/dev/null 2>&1 || true
+                    install -o root -g root -m 0600 "$bak" "$WG_DIR/$name.conf" || true
+                fi
+            done
+        fi
+        rm -rf "$WG_DIR/.toxicvpn-archive/state"
         rm -f /etc/sudoers.d/toxicvpn
         rm -rf /var/lib/toxicvpn /run/toxicvpn
         ;;

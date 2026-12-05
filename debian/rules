@@ -6,6 +6,9 @@
 override_dh_auto_test:
 	python3 -m unittest discover -s tests -v
 
+execute_before_dh_builddeb:
+	find debian/toxicvpn -name __pycache__ -type d -prune -exec rm -rf {} +
+
 override_dh_auto_install:
 	dh_auto_install
 	install -Dm644 assets/toxicvpn-logo.png debian/toxicvpn/usr/share/icons/hicolor/96x96/apps/toxicvpn.png

@@ -101,7 +101,7 @@ class AdoptDialog(Gtk.Dialog):
             self.store.append(
                 [
                     str(f.get("name", "")),
-                    str(f.get("profile_kind", "")),
+                    t("adopt.kind_orphan") if f.get("orphan") else str(f.get("profile_kind", "")),
                     t("common.yes_rejected") if f.get("has_forbidden") else t("common.no"),
                     str(f.get("suggested_profile", "")),
                 ]
@@ -119,6 +119,12 @@ class AdoptDialog(Gtk.Dialog):
         self.entry_name.set_text(str(model[it][3]))
         has_forb = str(model[it][2]) == t("common.yes_rejected")
         self.btn_adopt.set_sensitive(not has_forb)
+        entry = next((f for f in self._files if str(f.get("name", "")) == str(model[it][0])), {})
+        if has_forb:
+            detail = str(entry.get("forbidden_detail", "")).strip()
+            self.info_lbl.set_text(t("adopt.forbidden_reason", detail=detail or "?"))
+        elif entry.get("orphan"):
+            self.info_lbl.set_text(t("adopt.orphan_hint"))
 
     def _on_adopt_clicked(self, _btn: Gtk.Button) -> None:
         model, it = self.tree.get_selection().get_selected()

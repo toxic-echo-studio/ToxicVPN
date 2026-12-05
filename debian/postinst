@@ -1,12 +1,72 @@
 #!/bin/sh
 set -e
 
+STATE_DIR=/var/lib/toxicvpn
+WG_DIR=/etc/wireguard
+ARCHIVE_STATE="$WG_DIR/.toxicvpn-archive/state"
+OLD_STATE_DIR=/var/lib/wg-gui
+
+migrate_legacy_wg_gui() {
+    # Migracja ze starej nazwy wg-gui (idempotentna).
+    if [ -d "$OLD_STATE_DIR" ]; then
+        if [ -d "$OLD_STATE_DIR/profiles" ] && \
+           [ -z "$(ls -A "$STATE_DIR/profiles" 2>/dev/null)" ]; then
+            cp -a "$OLD_STATE_DIR/profiles/." "$STATE_DIR/profiles/" 2>/dev/null || true
+        fi
+        if [ -f "$OLD_STATE_DIR/manifest.json" ] && [ ! -f "$STATE_DIR/manifest.json" ]; then
+            cp -a "$OLD_STATE_DIR/manifest.json" "$STATE_DIR/manifest.json" 2>/dev/null || true
+        fi
+        mv "$OLD_STATE_DIR" "$OLD_STATE_DIR.migrated" 2>/dev/null || true
+    fi
+    if [ -d "$WG_DIR" ]; then
+        for f in "$WG_DIR"/*.conf "$WG_DIR"/*.conf.VPNbak*; do
+            [ -f "$f" ] || continue
+            if grep -qE 'WG-GUI MANAGED|WG-GUI-DISABLED-DNS|wg-gui-helper' "$f" 2>/dev/null; then
+                sed -i \
+                    -e 's/BEGIN WG-GUI MANAGED/BEGIN TOXICVPN MANAGED/' \
+                    -e 's/END WG-GUI MANAGED/END TOXICVPN MANAGED/' \
+                    -e 's/WG-GUI-DISABLED-DNS:/TOXICVPN-DISABLED-DNS:/' \
+                    -e 's#/usr/libexec/wg-gui-helper#/usr/libexec/toxicvpn-helper#g' \
+                    "$f" || true
+            fi
+        done
+    fi
+    rm -f /etc/sudoers.d/wg-gui
+    nft destroy table inet wg_gui >/dev/null 2>&1 || true
+}
+
+restore_state_from_archive() {
+    # Odtwarza brakujace metadane profili z kopii poza /var/lib (po purge/utracie stanu).
+    [ -d "$ARCHIVE_STATE" ] || return 0
+    for j in "$ARCHIVE_STATE"/*.json; do
+        [ -f "$j" ] || continue
+        name=$(basename "$j" .json)
+        case "$name" in
+            *[!a-zA-Z0-9_-]*|"") continue ;;
+        esac
+        [ -f "$WG_DIR/$name.conf" ] || continue
+        grep -q 'TOXICVPN MANAGED' "$WG_DIR/$name.conf" 2>/dev/null || continue
+        [ -f "$STATE_DIR/profiles/$name.json" ] && continue
+        owner_group=$(stat -c %G "$STATE_DIR" 2>/dev/null || echo root)
+        install -o root -g "$owner_group" -m 0640 "$j" "$STATE_DIR/profiles/$name.json" || true
+    done
+}
+
 case "$1" in
     configure)
-        install -d -o root -g root -m 0750 /var/lib/toxicvpn /var/lib/toxicvpn/profiles
+        # Tworz katalogi tylko gdy brakuje; istniejace zachowuja grupe uzytkownika
+        # (install -d zmienialoby wlasciciela na root:root i ukrywalo profile przed GUI).
+        if [ ! -d "$STATE_DIR" ]; then
+            install -d -o root -g root -m 0750 "$STATE_DIR"
+        fi
+        if [ ! -d "$STATE_DIR/profiles" ]; then
+            install -d -o "$(stat -c %U "$STATE_DIR")" -g "$(stat -c %G "$STATE_DIR")" -m 0750 "$STATE_DIR/profiles"
+        fi
         if ! getent group wg-split >/dev/null 2>&1; then
             groupadd -r wg-split || true
         fi
+        migrate_legacy_wg_gui
+        restore_state_from_archive
         ;;
 esac
 

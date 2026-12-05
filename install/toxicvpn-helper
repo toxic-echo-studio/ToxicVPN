@@ -602,6 +602,69 @@ def parse_and_validate_conf(raw_text: str, *, allow_disabled_dns: bool = True) -
     )
 
 
+def conf_has_managed_block(raw_text: str) -> bool:
+    """Wykrywa blok zarzadzany TOXICVPN w surowym pliku .conf.
+    EN: Detects the TOXICVPN managed block in a raw .conf file."""
+    return any(line.strip() == MANAGED_BLOCK_BEGIN for line in raw_text.splitlines())
+
+
+def strip_managed_to_original(raw_text: str) -> str:
+    """Odtwarza tresc oryginalna: usuwa blok zarzadzany i odkomentowuje wylaczone DNS.
+    EN: Rebuilds the original content: strips the managed block and re-enables disabled DNS lines."""
+    out: list[str] = []
+    in_managed = False
+    for line in raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        stripped = line.strip()
+        if stripped == MANAGED_BLOCK_BEGIN:
+            in_managed = True
+            continue
+        if stripped == MANAGED_BLOCK_END:
+            in_managed = False
+            continue
+        if in_managed:
+            continue
+        if stripped.startswith(DISABLED_DNS_PREFIX):
+            out.append(stripped[len(DISABLED_DNS_PREFIX):].strip())
+            continue
+        out.append(line)
+    while out and out[-1] == "":
+        out.pop()
+    return "\n".join(out) + "\n"
+
+
+def derive_settings_from_managed(raw_text: str) -> dict[str, Any]:
+    """Wyprowadza ustawienia profilu z bloku zarzadzanego (odzyskiwanie sierot).
+    EN: Derives profile settings from the managed block (orphan recovery)."""
+    result: dict[str, Any] = {}
+    in_managed = False
+    has_disabled_dns = False
+    for line in raw_text.splitlines():
+        stripped = line.strip()
+        if stripped == MANAGED_BLOCK_BEGIN:
+            in_managed = True
+            continue
+        if stripped == MANAGED_BLOCK_END:
+            in_managed = False
+            continue
+        if stripped.startswith(DISABLED_DNS_PREFIX):
+            has_disabled_dns = True
+        if not in_managed or "=" not in stripped:
+            continue
+        key, val = stripped.split("=", 1)
+        key = key.strip().lower()
+        val = val.strip()
+        if key == "table" and val.lower() == "off":
+            result["split_mode"] = "only_in_tunnel"
+        elif key == "dns":
+            result["dns_mode"] = "custom"
+            result["custom_dns"] = val
+        elif key == "mtu" and val.isdigit():
+            result["mtu"] = int(val)
+    if "dns_mode" not in result and has_disabled_dns and result.get("split_mode") != "only_in_tunnel":
+        result["dns_mode"] = "system"
+    return result
+
+
 def render_managed_conf(
     parsed: ParsedConf,
     profile: str,
@@ -1111,6 +1174,28 @@ class ToxicVpnHelper:
             gid=gid,
             do_chown=self.env.check_root_owner,
         )
+        self._mirror_profile_json(profile, data)
+
+    def _mirror_profile_json(self, profile: str, data: dict[str, Any]) -> None:
+        """Kopia metadanych poza /var/lib (przetrwa purge; sluzy do odzyskiwania).
+        EN: Metadata copy outside /var/lib (survives purge; used for recovery)."""
+        with contextlib.suppress(OSError):
+            state_dir = self.env.archive_dir / "state"
+            ensure_dir(self.env.archive_dir, 0o700)
+            ensure_dir(state_dir, 0o700)
+            atomic_write_file(
+                state_dir / f"{profile}.json",
+                json.dumps(data, indent=2, sort_keys=False) + "\n",
+                0o600,
+            )
+
+    def _load_archived_settings(self, profile: str) -> dict[str, Any]:
+        path = self.env.archive_dir / "state" / f"{profile}.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
 
     def _load_manifest(self) -> dict[str, Any]:
         if not self.env.manifest_file.is_file():
@@ -2417,16 +2502,24 @@ class ToxicVpnHelper:
                     stem = entry.name[:-5]
                     if stem in managed:
                         continue
+                    orphan = False
+                    forbidden_detail = ""
                     try:
                         raw = safe_read_root_file(entry, self.env)
-                        parsed = parse_and_validate_conf(raw, allow_disabled_dns=False)
+                        orphan = conf_has_managed_block(raw)
+                        parsed = parse_and_validate_conf(raw, allow_disabled_dns=orphan)
                         has_forbidden = False
                         p_kind = parsed.profile_kind
                     except HelperError as exc:
+                        orphan = False
                         has_forbidden = exc.error_code == "FORBIDDEN_DIRECTIVE"
+                        forbidden_detail = exc.message
                         p_kind = "custom"
                     valid_name = bool(_PROFILE_RE.match(stem) and stem.lower() not in FORBIDDEN_PROFILE_NAMES)
-                    suggested = suggest_profile_name(entry.name, used_names)
+                    if orphan and valid_name:
+                        suggested = stem
+                    else:
+                        suggested = suggest_profile_name(entry.name, used_names)
                     used_names.add(suggested)
                     unmanaged_files.append(
                         {
@@ -2434,6 +2527,8 @@ class ToxicVpnHelper:
                             "valid_name": valid_name,
                             "profile_kind": p_kind,
                             "has_forbidden": has_forbidden,
+                            "orphan": orphan,
+                            "forbidden_detail": forbidden_detail,
                             "suggested_profile": suggested,
                         }
                     )
@@ -2457,26 +2552,69 @@ class ToxicVpnHelper:
             target_conf = self.env.wg_dir / f"{profile}.conf"
             target_meta = self.env.profiles_dir / f"{profile}.json"
             target_bak0 = self.env.wg_dir / f"{profile}.conf.VPNbak0"
-            if target_meta.exists() or target_bak0.exists():
+            if target_meta.exists():
                 raise HelperError("INVALID_ARGS", f"Profil {profile!r} juz istnieje.")
             if target_conf.exists() and target_conf != source_path:
                 raise HelperError("INVALID_ARGS", f"Plik docelowy {target_conf.name} juz istnieje.")
 
             raw_conf = safe_read_root_file(source_path, self.env)
-            parsed = parse_and_validate_conf(raw_conf, allow_disabled_dns=False)
+            recovery = conf_has_managed_block(raw_conf)
+            bak0_preserved = False
+            if recovery:
+                # Odzyskiwanie osieroconego profilu zarzadzanego (brak metadanych w /var/lib)
+                if source_filename != f"{profile}.conf":
+                    raise HelperError(
+                        "INVALID_ARGS",
+                        "Odzyskiwanie zarzadzanego profilu wymaga tej samej nazwy co plik .conf.",
+                    )
+                original_text: Optional[str] = None
+                if target_bak0.exists():
+                    cand = safe_read_root_file(target_bak0, self.env)
+                    if not conf_has_managed_block(cand):
+                        original_text = cand
+                        bak0_preserved = True
+                if original_text is None:
+                    original_text = strip_managed_to_original(raw_conf)
+                parsed = parse_and_validate_conf(original_text, allow_disabled_dns=False)
+                profile_meta = None
+                for cand_settings in (
+                    self._load_archived_settings(profile),
+                    derive_settings_from_managed(raw_conf),
+                    {},
+                ):
+                    try:
+                        profile_meta = self._normalize_settings(
+                            profile=profile,
+                            profile_kind=parsed.profile_kind,
+                            extracted_dns=parsed.extracted_tunnel_dns,
+                            raw_settings=cand_settings,
+                            original_filename=source_filename,
+                            existing=None,
+                        )
+                        break
+                    except HelperError:
+                        continue
+                if profile_meta is None:
+                    raise HelperError("INTERNAL_ERROR", "Nie udalo sie odzyskac ustawien profilu.")
+                raw_conf_for_bak = original_text
+            else:
+                if target_bak0.exists():
+                    raise HelperError("INVALID_ARGS", f"Profil {profile!r} juz istnieje.")
+                parsed = parse_and_validate_conf(raw_conf, allow_disabled_dns=False)
 
-            raw_settings = payload.get("settings") or {}
-            if not isinstance(raw_settings, dict):
-                raise HelperError("INVALID_ARGS", "Pole settings musi byc obiektem JSON lub null.")
+                raw_settings = payload.get("settings") or {}
+                if not isinstance(raw_settings, dict):
+                    raise HelperError("INVALID_ARGS", "Pole settings musi byc obiektem JSON lub null.")
 
-            profile_meta = self._normalize_settings(
-                profile=profile,
-                profile_kind=parsed.profile_kind,
-                extracted_dns=parsed.extracted_tunnel_dns,
-                raw_settings=raw_settings,
-                original_filename=source_filename,
-                existing=None,
-            )
+                profile_meta = self._normalize_settings(
+                    profile=profile,
+                    profile_kind=parsed.profile_kind,
+                    extracted_dns=parsed.extracted_tunnel_dns,
+                    raw_settings=raw_settings,
+                    original_filename=source_filename,
+                    existing=None,
+                )
+                raw_conf_for_bak = raw_conf
 
             rendered_conf = render_managed_conf(parsed, profile, profile_meta, self.env.helper_path)
             backup_name = f"{profile}.conf.VPNbak0"
@@ -2489,13 +2627,15 @@ class ToxicVpnHelper:
                 else:
                     with contextlib.suppress(OSError):
                         target_conf.unlink()
-                with contextlib.suppress(OSError):
-                    bak_path.unlink()
+                if not bak0_preserved:
+                    with contextlib.suppress(OSError):
+                        bak_path.unlink()
                 with contextlib.suppress(OSError):
                     meta_path.unlink()
 
             try:
-                atomic_write_file(bak_path, raw_conf, 0o600)
+                if not bak0_preserved:
+                    atomic_write_file(bak_path, raw_conf_for_bak, 0o600)
                 atomic_write_file(target_conf, rendered_conf, 0o600)
                 self._save_profile_json(profile, profile_meta, gid)
                 step_id = self._append_manifest(
@@ -2503,7 +2643,7 @@ class ToxicVpnHelper:
                     action="adopt",
                     backup_file=backup_name,
                     profile_json_snapshot=None,
-                    note=f"Adopted {source_filename} as {profile}",
+                    note=(f"Recovered {source_filename} as {profile}" if recovery else f"Adopted {source_filename} as {profile}"),
                     gid=gid,
                 )
             except Exception:
@@ -2576,6 +2716,8 @@ class ToxicVpnHelper:
         meta_path = self.env.profiles_dir / f"{profile}.json"
         with contextlib.suppress(OSError):
             meta_path.unlink()
+        with contextlib.suppress(OSError):
+            (self.env.archive_dir / "state" / f"{profile}.json").unlink()
 
         step_id = self._append_manifest(
             profile=profile,

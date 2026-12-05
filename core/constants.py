@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.2"
 APP_REVISION_DATE = "2026-12-05"
 HELPER_API_VERSION = 1
 HELPER_PATH = "/usr/libexec/toxicvpn-helper"
